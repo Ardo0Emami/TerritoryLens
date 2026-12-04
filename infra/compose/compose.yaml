@@ -89,7 +89,10 @@ services:
 
   playwright:
     profiles: [e2e]
-    image: mcr.microsoft.com/playwright:v1.65.2-noble
+    image: tl-playwright
+    build:
+      context: ../..
+      dockerfile: infra/docker/playwright.Dockerfile
     working_dir: /work/web
     init: true
     ipc: host

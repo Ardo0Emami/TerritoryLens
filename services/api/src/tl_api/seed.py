@@ -4,7 +4,7 @@ because the app roles cannot write events, state or snapshot rows)."""
 import hashlib
 import json
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +44,21 @@ def seed(admin: Engine, *, reset: bool = False) -> bool:
         for tenant, t in doc["tenants"].items():
             _seed_tenant(c, doc, tenant, t, as_of, max(syncs))
     return True
+
+
+def sync_feeds(admin: Engine, at: datetime) -> None:
+    """Demo connector stand-in: validated feed sync at `at` for every tenant (C2 replaces it)."""
+    doc = yaml.safe_load(GOLDEN.read_text(encoding="utf-8"))
+    with admin.begin() as c:
+        for tenant in doc["tenants"]:
+            c.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": tenant})
+            c.execute(
+                text(
+                    "UPDATE feed_checkpoints SET last_validated_sync_at = :a "
+                    "WHERE feed_id = 'crm_events'"
+                ),
+                {"a": at},
+            )
 
 
 def _seed_tenant(

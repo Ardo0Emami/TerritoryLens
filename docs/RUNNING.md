@@ -1,75 +1,96 @@
 # Running TerritoryLens
 
-Prerequisites: Docker Desktop (or Docker Engine with the Compose plugin) running, and Git. Nothing else is installed on the host; Python, uv, Node, pnpm and make all live in the `toolbox` container.
+Everything runs in Docker. The host needs only Docker (Compose v2, running), Git and PowerShell (Windows) or a POSIX shell with `curl` (Linux/macOS). Python, uv, Node, pnpm, make and the browsers live in containers. Port `8080` (web) and `5432` (PostgreSQL) must be free on `127.0.0.1`.
 
-## Windows (PowerShell)
+Below, `tl` means `powershell -File scripts/tl.ps1` on Windows and `scripts/tl.sh` on Linux/macOS.
+
+## 1. Clone and configure
 
 ```powershell
 git clone <repo-url> TerritoryLens
 cd TerritoryLens
-Copy-Item .env.example .env
-docker compose -f infra/compose/compose.yaml build toolbox
-powershell -File scripts/tl.ps1 verify-unit
+Copy-Item .env.example .env      # Linux/macOS: cp .env.example .env
 ```
 
-## Linux / macOS
+`.env` holds local defaults (no real secrets). The scripts also work without it.
+
+## 2. Start the demo
+
+```
+tl demo
+```
+
+Builds the images (first run: several minutes), starts `postgres`, `migrate`, `api` and `web`, waits for `/readyz`, seeds the golden dataset and prints:
+
+```
+TerritoryLens demo: http://127.0.0.1:8080
+Principals ...: rep-north, op-north, rep-south, rep-unassigned, no-membership
+```
+
+Open http://127.0.0.1:8080 and pick a demo identity. `rep-north` sees territory `north-1`; `op-north` sees `north-1` and `north-2`; `rep-south` sees `south-1`; `rep-unassigned` and `no-membership` see nothing. The API is reachable only through that port (nginx).
+
+The seed is Monday 2026-01-05 data. With the real clock every provider reads `FEED_STALE` (the feed was last synced in January 2026), so move the demo clock to a golden cut first:
 
 ```sh
-git clone <repo-url> TerritoryLens
-cd TerritoryLens
-cp .env.example .env
-docker compose -f infra/compose/compose.yaml build toolbox
-scripts/tl.sh verify-unit
+curl -s -XPOST localhost:8080/_demo/clock -H 'content-type: application/json' \
+  -d '{"now":"2026-01-06T10:15:00Z","sync":true}'
+curl -s -H 'X-Demo-Principal: rep-north' localhost:8080/v1/me
+curl -s -H 'X-Demo-Principal: rep-north' 'localhost:8080/v1/territories/north-1/recommendations?limit=5'
 ```
 
-Expected: all unit tests pass (decision-core oracle and golden scenario tests included) and the command exits 0. The first run builds the image and pulls PostgreSQL 17, so it takes a few minutes. If a registry download fails with `failed to copy`, run the command again.
+`"sync": true` simulates a connector sync at that time (records a validated feed checkpoint; the real connector arrives in C2). Without it the checkpoint stays at Monday and later cuts are `FEED_STALE`, which is the stale case. `X-Eval-Time: <iso>` on a request evaluates that single request at another time. The `/_demo/*` routes, `X-Eval-Time` and `sync` exist only when `APP_ENV` is `demo` or `test` and `DEMO_CONTROLS=true`.
 
-Other targets use the same wrapper, for example `scripts/tl.sh lint typecheck`, or `verify` for everything. Run `docker compose -f infra/compose/compose.yaml down` to stop PostgreSQL (`down -v` also deletes its data).
+## 3. Replay the golden timeline
+
+```
+tl demo-replay
+```
+
+Resets the data, then moves the demo clock (with sync) through each cut and prints provider 1042's status under policy `v4`:
+
+```
+Mon snapshot  2026-01-05T12:00:00Z  provider 1042 (policy v4): eligible []
+Tue 10:05     2026-01-06T10:05:00Z  provider 1042 (policy v4): eligible []
+Tue 10:15     2026-01-06T10:15:00Z  provider 1042 (policy v4): blocked ['COOLDOWN_ACTIVE'] until 2026-01-08T10:00:00Z
+Thu 10:00     2026-01-08T10:00:00Z  provider 1042 (policy v4): eligible []
+Thu 11:00     2026-01-08T11:00:00Z  provider 1042 (policy v4): eligible []
+```
+
+The v5 policy (72 h cooldown, blocked at Thu 11:00) needs policy publication, which arrives in D1.
+
+## 4. Reset and stop
+
+```
+tl demo-reset     # wipes and reseeds the golden data (the demo clock keeps its value)
+tl demo-stop      # docker compose down (data volume kept; add `down -v` by hand to delete it)
+```
+
+## 5. Tests
+
+```
+tl lint typecheck verify-unit verify-int web-check
+tl verify-e2e
+tl verify          # all of the above
+```
+
+- `verify-unit`: decision core, adapters, contracts. `verify-int`: PostgreSQL integration tests (RLS, API, golden cuts, demo clock sync); each session creates and drops a throwaway `tl_test_*` database as `tl_app` / `tl_worker`.
+- `web-check`: tsc, Vitest, and a check that the generated client `web/src/api/schema.d.ts` matches the API.
+- `verify-e2e`: runs on the host. It rebuilds `web`, resets the demo data, adds 60 providers (`tests/e2e/bulk_seed.py`), then runs the 12 Playwright specs in the `playwright` service (image built from `infra/docker/playwright.Dockerfile` on Docker Hub's `node:22-bookworm`; no Microsoft registry needed). It resets the demo data, so do not run it while you depend on it. First run builds the image (about 7 minutes); reports are in `web/test-results/`.
+
+`scripts/tl.sh openapi` rewrites `services/api/openapi.json` (a test fails when it drifts). `tl migrate` runs Alembic on the Compose postgres (forward-only, safe to re-run).
+
+## 6. Troubleshooting
+
+- `failed to copy`, `EOF` or `failed to resolve source metadata` during a build or pull: transient registry failure; run the same command again. Only Docker Hub is used.
+- `port is already allocated` / `address already in use` on 8080 or 5432: stop the other process or container (`docker ps`), or run `tl demo-stop` for a previous TerritoryLens stack.
+- `/readyz` never turns green: `docker compose -f infra/compose/compose.yaml logs migrate api`.
+- Everything shows `FEED_STALE`: the clock is real time; set the clock with `"sync": true` (section 2) or run `tl demo-replay`.
+- Playwright cannot reach `web`: another `docker compose down` removed it; rerun `tl verify-e2e` (it starts `web` itself).
 
 ## Switching to production
 
 Environment only: no code change, no rebuild, same image. Copy `.env.production.example` to the deployment's environment (or `.env`), replace the placeholders, and supply secrets through the secret store. It selects `AUTH_MODE=oidc`, `SCORER_MODE=lambda`, `QUEUE_MODE=sqs`, `OBJECT_STORE_MODE=s3`, `WAREHOUSE_MODE=snowflake` and the real `CRM_BASE_URL`; leave `AWS_ENDPOINT_URL` unset. With `APP_ENV=production` startup refuses `AUTH_MODE=demo`, `DEMO_AUTH`, `DEMO_CONTROLS` and `SCORER_FAULT`. Cloud adapters are tested against moto and stubs; live AWS/Snowflake calls are `UNRUN` until credentials exist.
 
-## Database migrations and integration tests
+## Not yet available
 
-```sh
-scripts/tl.sh migrate        # alembic upgrade head on the Compose postgres, as tl_migrator
-scripts/tl.sh verify-int     # integration tests against Compose postgres
-```
-
-`migrate` is forward-only and safe to re-run. It creates the roles `tl_app` and `tl_worker` and sets their passwords from the passwords in `DATABASE_URL` and `WORKER_DATABASE_URL`. `verify-int` creates a throwaway `tl_test_*` database per session, migrates it, runs the tests as `tl_app`/`tl_worker`, then drops it.
-
-## API in demo mode
-
-```sh
-docker compose -f infra/compose/compose.yaml up -d web     # postgres -> migrate -> api; nginx on 127.0.0.1:8080 proxies /v1 and /_demo to the api
-curl -s -XPOST localhost:8080/_demo/seed                    # golden scenario (POST /_demo/reset re-seeds from scratch)
-curl -s -XPOST localhost:8080/_demo/clock -H 'content-type: application/json' -d '{"now":"2026-01-06T10:15:00Z"}'
-curl -s -H 'X-Demo-Principal: rep-north' localhost:8080/v1/me
-curl -s -H 'X-Demo-Principal: rep-north' 'localhost:8080/v1/territories/north-1/recommendations?limit=5'
-curl -s -XPOST -H 'X-Demo-Principal: rep-north' -H 'content-type: application/json'   -d '{"territory_id":"north-1","snapshot_ref":"<ref from /v1/me>"}'   localhost:8080/v1/providers/1042/decision-preview
-```
-
-Demo principals: `rep-north`, `op-north`, `rep-south`, `rep-unassigned`, `no-membership`. The `/_demo/*` routes and the `X-Eval-Time` header (a per-request evaluation time, e.g. `2026-01-06T10:05:00Z`) exist only with `APP_ENV=demo|test` and `DEMO_CONTROLS=true`. The feed checkpoint is the Monday sync, so with the real clock readiness shows `FEED_STALE`; set the clock or `X-Eval-Time` to a golden cut (Mon 2026-01-05 to Wed 2026-01-07) to see the documented states. `SCORER_FAULT=timeout|unavailable` makes previews return `score_unavailable`. OpenAPI: `scripts/tl.sh openapi` rewrites `services/api/openapi.json` (a test fails when it drifts).
-
-## Web UI and browser tests
-
-```sh
-docker compose -f infra/compose/compose.yaml up -d --build web   # then seed (below)
-curl -s -XPOST localhost:8080/_demo/seed
-```
-
-Open http://localhost:8080 and pick a demo identity (`rep-north` shows territory `north-1`). The seeded data is Monday's snapshot; with the real clock every provider reads `FEED_STALE`, so set the demo clock first (`/_demo/clock`, see above) to e.g. `2026-01-06T10:15:00Z`. The API is only reachable through that port (nginx); `api` publishes none.
-
-```sh
-powershell -File scripts/tl.ps1 web-gen web-check   # regenerate web/src/api/schema.d.ts; tsc + Vitest + client drift check
-powershell -File scripts/tl.ps1 verify-e2e          # Playwright (needs the pinned image mcr.microsoft.com/playwright:v1.65.2-noble)
-```
-
-`verify-e2e` runs on the host through `scripts/e2e.ps1` / `scripts/e2e.sh` because it starts sibling compose services (the toolbox cannot bind-mount the repo for them). It rebuilds `web`, resets the demo data, adds 60 providers (`tests/e2e/bulk_seed.py`) and runs `web/e2e/*.spec.ts` in the `playwright` service (reports in `web/test-results/`). `tl.ps1 verify` runs the toolbox targets, then this. Do not run it while you depend on the demo data: it resets it.
-
-## Coming in later steps
-
-- `demo` (seeded local product): placeholder, added in B5. Today it only prints a message.
-- Decisions and policy screens in the UI are inactive until C3 and D1.
-- kind smoke test (`smoke-k8s`): not yet implemented.
+Decisions and policy screens (C3, D1), localstack, worker, crm_mock and observability services (C and D gates), and the kind smoke test.

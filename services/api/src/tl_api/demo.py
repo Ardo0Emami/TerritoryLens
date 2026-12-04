@@ -7,13 +7,14 @@ from pydantic import BaseModel
 from tl_platform.adapters.clock import DemoClock
 
 from tl_api.errors import ApiError
-from tl_api.seed import seed
+from tl_api.seed import seed, sync_feeds
 
 router = APIRouter(prefix="/_demo", include_in_schema=False)
 
 
 class ClockBody(BaseModel):
     now: datetime
+    sync: bool = False  # also record a validated feed sync at `now` (simulated connector)
 
 
 def _admin(request: Request):  # type: ignore[no-untyped-def]
@@ -41,4 +42,6 @@ def set_clock(request: Request, body: ClockBody) -> dict[str, str]:
     if body.now.tzinfo is None:
         raise ApiError(400, "invalid_request", "now must carry a UTC offset.")
     clock.set(body.now)
+    if body.sync:
+        sync_feeds(_admin(request), body.now)
     return {"now": clock.now().isoformat()}

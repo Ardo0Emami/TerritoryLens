@@ -1,5 +1,5 @@
 # Runs inside the toolbox (scripts/tl.ps1 | scripts/tl.sh).
-.PHONY: openapi migrate lint typecheck verify-unit verify-int verify-e2e verify demo web-gen web-check
+.PHONY: openapi migrate lint typecheck verify-unit verify-int verify-e2e verify demo demo-stop demo-reset demo-replay web-gen web-check
 
 migrate:
 	uv run alembic -c packages/platform/alembic.ini upgrade head
@@ -34,5 +34,6 @@ verify-e2e:
 
 verify: lint typecheck verify-unit verify-int web-check verify-e2e
 
-demo:
-	@echo "demo: added in B5"
+# Host-side (drive compose); same scripts as scripts/tl.*
+demo demo-stop demo-reset demo-replay:
+	sh scripts/demo.sh $@
