@@ -43,6 +43,9 @@ extend-exclude = ["docs"]  # design docs are not code, and are read-only
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path"]
+
 [tool.pytest.ini_options]
 addopts = "--strict-markers --import-mode=importlib"
 testpaths = ["packages", "services", "pipelines", "tests"]
@@ -55,7 +58,7 @@ markers = [
 [tool.mypy]
 python_version = "3.12"
 mypy_path = [
-  "packages/decision/src", "services/api/src", "services/worker/src",
+  "packages/decision/src", "packages/platform/src", "services/api/src", "services/worker/src",
   "services/crm_mock/src", "services/scoring_lambda/src", "pipelines/src",
 ]
 packages = ["tl_decision", "tl_api", "tl_worker", "tl_crm_mock", "tl_scoring_lambda", "tl_pipelines"]
@@ -76,3 +79,7 @@ no_implicit_optional = true
 warn_unused_ignores = true
 no_implicit_reexport = true
 strict_equality = true
+
+[[tool.mypy.overrides]]
+module = "yaml"
+ignore_missing_imports = true

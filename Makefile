@@ -1,8 +1,11 @@
 # Runs inside the toolbox (scripts/tl.ps1 | scripts/tl.sh).
-.PHONY: migrate lint typecheck verify-unit verify-int verify-e2e verify demo
+.PHONY: openapi migrate lint typecheck verify-unit verify-int verify-e2e verify demo
 
 migrate:
 	uv run alembic -c packages/platform/alembic.ini upgrade head
+
+openapi:
+	uv run python -m tl_api.export_openapi
 
 lint:
 	uv run ruff format --check .

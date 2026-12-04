@@ -39,6 +39,19 @@ scripts/tl.sh verify-int     # integration tests against Compose postgres
 
 `migrate` is forward-only and safe to re-run. It creates the roles `tl_app` and `tl_worker` and sets their passwords from the passwords in `DATABASE_URL` and `WORKER_DATABASE_URL`. `verify-int` creates a throwaway `tl_test_*` database per session, migrates it, runs the tests as `tl_app`/`tl_worker`, then drops it.
 
+## API in demo mode
+
+```sh
+docker compose -f infra/compose/compose.yaml up -d api     # postgres -> migrate -> uvicorn on 127.0.0.1:8080
+curl -s -XPOST localhost:8080/_demo/seed                    # golden scenario (POST /_demo/reset re-seeds from scratch)
+curl -s -XPOST localhost:8080/_demo/clock -H 'content-type: application/json' -d '{"now":"2026-01-06T10:15:00Z"}'
+curl -s -H 'X-Demo-Principal: rep-north' localhost:8080/v1/me
+curl -s -H 'X-Demo-Principal: rep-north' 'localhost:8080/v1/territories/north-1/recommendations?limit=5'
+curl -s -XPOST -H 'X-Demo-Principal: rep-north' -H 'content-type: application/json'   -d '{"territory_id":"north-1","snapshot_ref":"<ref from /v1/me>"}'   localhost:8080/v1/providers/1042/decision-preview
+```
+
+Demo principals: `rep-north`, `op-north`, `rep-south`, `rep-unassigned`, `no-membership`. The `/_demo/*` routes and the `X-Eval-Time` header (a per-request evaluation time, e.g. `2026-01-06T10:05:00Z`) exist only with `APP_ENV=demo|test` and `DEMO_CONTROLS=true`. The feed checkpoint is the Monday sync, so with the real clock readiness shows `FEED_STALE`; set the clock or `X-Eval-Time` to a golden cut (Mon 2026-01-05 to Wed 2026-01-07) to see the documented states. `SCORER_FAULT=timeout|unavailable` makes previews return `score_unavailable`. OpenAPI: `scripts/tl.sh openapi` rewrites `services/api/openapi.json` (a test fails when it drifts).
+
 ## Coming in later steps
 
 - `demo` (seeded local product): placeholder, added in B5. Today it only prints a message.

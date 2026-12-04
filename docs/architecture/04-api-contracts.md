@@ -18,7 +18,7 @@ One FastAPI dependency, `authenticate() -> Actor`, runs first on every route exc
 - `sub` + `iss` map to `principals(issuer, subject)`. An unknown or disabled principal gets `401 unauthenticated` (never auto-provisioned).
 - Any failure returns `401` with `WWW-Authenticate: Bearer` and code `unauthenticated` (single code, no oracle on which check failed; the reason is logged with `trace_id`).
 
-**Local demo identity**: header `X-Demo-Principal: <principals.demo_key>`; accepted only if `APP_ENV in {demo, test}` **and** `DEMO_AUTH=enabled`. Hard guards:
+**Local demo identity**: header `X-Demo-Principal: <key>` (resolves to `principals(issuer='demo', subject=<key>)`); accepted only if `APP_ENV in {demo, test}` **and** `DEMO_AUTH=enabled`. Hard guards:
 - Startup: if `APP_ENV=production` and `DEMO_AUTH` is set to anything, or the demo dependency module is importable by the router factory, the process exits non-zero before binding a port. The demo dependency is only registered when both conditions hold; in production the header is ignored and the request fails normal OIDC (`401`).
 - `GET /v1/me` returns `auth_mode: "demo"` so the UI shows a persistent "Local demo identity" banner.
 - Demo keys resolve to fictitious seeded principals only; they gain no membership the DB does not hold.
@@ -41,7 +41,7 @@ flowchart LR
 
 1. **Resolve membership server-side** on every request from `memberships` + `territory_assignments` (no claims in the token, no client-supplied tenant header, no cache across requests). Result: `AuthContext {principal_id, roles_by_tenant, territories_by_tenant}`.
 2. **Operation check** (role only, no resource lookup): `rep` routes need a `rep` membership; `operator` routes need an `operator` membership. Failure is `403 forbidden`. This reveals nothing about resources.
-3. **Tenant establishment**: tenant is derived server-side from the resource, never from the caller. `territory_id`, `decision_id`, `result_id`, `snapshot_ref`, `preview_ref` are globally unique and each resolves to exactly one tenant. `provider_id` is tenant-scoped (1042 exists in both tenants), so provider routes require a `snapshot_ref` (detail) or `territory_id` (preview) that fixes the tenant. Lookup runs only over tenants where the actor has a membership.
+3. **Tenant establishment**: tenant is derived server-side, never from the caller: the principal's single tenant (`principals.home_tenant_id`, Q2; migration `0002`). `tl_app` cannot read across tenants under RLS, so resources are never looked up globally: `territory_id`, `snapshot_ref`, `preview_ref` and other ids are resolved inside that tenant and are simply absent (`404`) elsewhere. `provider_id` is tenant-scoped (1042 exists in both tenants), so provider routes require a `snapshot_ref` (detail) or `territory_id` (preview) within the actor's tenant.
 4. `SET LOCAL app.tenant_id` (transaction-local) then query as `tl_app` under RLS. The explicit `tenant_id` predicate stays in every query; RLS is the backstop.
 5. **Scope check**: the resource's territory/brand must be in the actor's assignments. Failure is `404 not_found` (see §4).
 6. **Re-check points** (the same `authorize(ctx, action, resource)` function at each): every list page (including cursor continuation), detail read, preview, commit (inside the transaction, doc 06), decision read, simulation/job result read, **idempotent replay** (the stored result is returned only if the actor is still authorized for it), and every cache hit (HTTP `Cache-Control: private, no-store`; server-side caches key on `principal_id` + tenant and run steps 1-5 before serving).
@@ -52,7 +52,7 @@ flowchart LR
 | --- | --- |
 | Base path | `/v1`; JSON `application/json; charset=utf-8`; unknown request fields rejected (`extra=forbid`) |
 | Times | ISO-8601 UTC with `Z`; rank/score are integers; features and weights are basis-point integers |
-| IDs | territory/decision/simulation: UUID strings; `provider_id`: integer; `*_ref`, cursors: opaque strings |
+| IDs | territory: text (`north-1`, doc 00); decision/simulation: UUID strings; `provider_id`: integer; `*_ref`, cursors: opaque strings |
 | Idempotency | `Idempotency-Key` header on `POST /v1/decisions` (both actions) |
 | Request ID | see §9 |
 | Caching | all responses `Cache-Control: private, no-store` |
@@ -123,7 +123,7 @@ Scorer outage is **not** an HTTP error: preview returns `200` with `status: "sco
 | `GET /healthz` | none | 200 | ops (liveness) |
 | `GET /readyz` | none | 200 / 503 | ops (readiness) |
 | `GET /health/status` | operator | 200 | ops (doc 11 degraded modes) |
-| `POST /_demo/reset`, `/_demo/faults` | demo identity | 200 | `APP_ENV in {demo, test}` only; 404 in production (doc 11) |
+| `POST /_demo/seed`, `/_demo/reset`, `/_demo/clock` | none (reset wipes principals) | 200 | mounted only when `APP_ENV in {demo, test}` and `DEMO_CONTROLS`; 404 otherwise (doc 11). Scorer faults are `SCORER_FAULT` (env), not a route |
 
 ## 6. Bounded inputs
 
@@ -162,7 +162,7 @@ Query: `specialty` (repeat), `limit`, `cursor`. Path `{id}` is the territory.
   "next_cursor": "<cursor>|null", "limit": 50 }
 ```
 - First page (no cursor) pins the active snapshot from `snapshot_pointer`. Later pages use the snapshot in the cursor, even after a newer publication.
-- `rank` is the snapshot rank (position in `snapshot_rows` order), never recomputed from readiness. `current_readiness` is the latest recorded `provider_state` readiness joined by `(tenant_id, provider_id)`; it can be `null` if none is recorded. It never reorders rows.
+- `rank` is the snapshot rank (position in `snapshot_rows` order), never recomputed from readiness. `current_readiness` is evaluated for the page's providers at `eval_time` (server clock; `X-Eval-Time` in demo/test) from recorded facts: `event_revisions`, `provider_state.restrictions`, the `crm_events` feed checkpoint and the active policy. No readiness column is stored; `source` is always `recorded`. It never reorders rows.
 - Errors: `400 cursor_invalid`, `410 cursor_expired`, `410 snapshot_removed` (both with `details.restart.href` = the same URL without `cursor`, filters preserved), `404 not_found`, `422 validation_error`.
 
 ### 7.3 `GET /v1/providers/{id}/recommendation-detail`
@@ -249,7 +249,7 @@ Operator only, audited. Request `{}`. Resets a `failed` outbox item to `pending`
 
 ### 7.13 Health and operations
 
-`GET /healthz`: process up, `200`, no auth. `GET /readyz`: DB reachable, migration head compatible, `snapshot_pointer` present; `200` with a `degraded` list, `503` only when serving is impossible; no auth. `GET /health/status` (operator): typed degraded modes `scorer_unavailable`, `feed_stale`, `crm_unavailable`, `dlq_nonempty`, `parity_blocked` (doc 11). `/_demo/reset` and `/_demo/faults` are mounted only when `APP_ENV in {demo, test}`.
+`GET /healthz`: process up, `200`, no auth. `GET /readyz`: DB reachable, migration head compatible, `snapshot_pointer` present; `200` with a `degraded` list, `503` only when serving is impossible; no auth. `GET /health/status` (operator): typed degraded modes `scorer_unavailable`, `feed_stale`, `crm_unavailable`, `dlq_nonempty`, `parity_blocked` (doc 11). The `/_demo/*` routes are mounted only when `APP_ENV in {demo, test}` and `DEMO_CONTROLS`. Implemented `/readyz` checks DB reachability only (migration head and `snapshot_pointer` presence need a cross-tenant read that RLS denies to `tl_app`; added with the worker probe).
 
 ## 8. Tokens
 
@@ -259,10 +259,11 @@ Format: `base64url(payload).base64url(HMAC-SHA256(key[kid], payload))`. Keys com
 
 ```json
 { "v": 1, "kid": "k2", "iat": 1767614400, "exp": 1767615300,
-  "tenant_id": "...", "territory_id": "...", "principal_id": "...", "snapshot_id": "...",
-  "sort": "score_desc_provider_asc", "filters_sha256": "<hex>",
-  "last": {"score": 73, "provider_id": 1042} }
+  "t": "<tenant_id>", "r": "<territory_id>", "p": "<principal_id>", "s": "<snapshot_id>",
+  "sort": "score_desc_provider_asc", "f": "<filters sha256 hex>",
+  "l": [73, 1042] }
 ```
+Keys are short so a cursor stays under the 512-character bound. `snapshot_ref` and `preview_ref` use the same envelope (`typ: snap|preview`).
 - TTL 15 minutes (`CURSOR_TTL_SECONDS`, overridable only in test).
 - `filters_sha256` = SHA-256 of canonical JSON of **normalized** filters (§6). A different filter set on a follow-up request fails `cursor_invalid`.
 - Verification order: signature (constant-time), `v`, then binding against the request (tenant from resolved context, territory from the path, principal, sort, filters), then `exp`. Binding mismatch and bad signature both give `400 cursor_invalid`; only a correctly signed, correctly bound, expired cursor gives `410 cursor_expired`. Then authorization is re-run (§2.6), then the snapshot is checked (`410 snapshot_removed`).

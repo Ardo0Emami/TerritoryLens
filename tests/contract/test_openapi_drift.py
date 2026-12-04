@@ -1,0 +1,30 @@
+import json
+from pathlib import Path
+
+import pytest
+from tl_api.export_openapi import DEFAULT, build
+
+pytestmark = pytest.mark.ac("AC-04")
+
+
+def test_committed_openapi_matches_the_app():
+    assert Path(DEFAULT).read_text(encoding="utf-8") == build(), "run: make openapi"
+
+
+def test_every_v1_route_is_documented_with_the_error_envelope():
+    spec = json.loads(build())
+    documented = {
+        ("get", "/v1/me"),
+        ("get", "/v1/territories/{territory_id}/recommendations"),
+        ("get", "/v1/providers/{provider_id}/recommendation-detail"),
+        ("post", "/v1/providers/{provider_id}/decision-preview"),
+    }
+    served = {(m, p) for p, ops in spec["paths"].items() if p.startswith("/v1") for m in ops}
+    assert served == documented
+    for m, p in served:
+        op = spec["paths"][p][m]
+        assert op["operationId"] and {"401", "404"} <= set(op["responses"])
+        assert op["responses"]["404"]["content"]["application/json"]["schema"]["$ref"].endswith(
+            "/ErrorEnvelope"
+        )
+    assert not any(p.startswith("/_demo") for p in spec["paths"])
