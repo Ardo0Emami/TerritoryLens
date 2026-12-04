@@ -1,0 +1,164 @@
+# 00 · Index and conventions
+
+Source of truth for implementation, derived from `docs/TerritoryLens-Claude-Code-Specification.md` (the "spec"). Where a design doc and the spec disagree, the spec wins and the doc is a bug. Every doc uses the canonical names below; a new name must be added here first.
+
+## Document set
+
+| # | Doc | Spec § | Gate |
+| --- | --- | --- | --- |
+| 00 | Index and conventions (this file) | all | — |
+| 01 | [System context and containers](01-system-context.md) | 1, 2 | A–D |
+| 02 | [Data model, tenancy and time semantics](02-data-model.md) | 3, 6 (RLS) | B–D |
+| 03 | [Decision core and golden scenario](03-decision-core.md) | 3 (replay), 4 | A |
+| 04 | [HTTP API contracts](04-api-contracts.md) | 5, 6 (authN/Z) | B |
+| 05 | [Web UI](05-web-ui.md) | 5 (browser) | B |
+| 06 | [Decisions, concurrency and outbox delivery](06-decisions-outbox.md) | 6 | C |
+| 07 | [Ingestion, queue and CRM integration](07-ingestion-crm.md) | 7 | C |
+| 08 | [Analytics pipeline and snapshot publication](08-analytics-pipeline.md) | 8 | C |
+| 09 | [Policy simulation and publication](09-policy-simulation.md) | 9 | D |
+| 10 | [Model challenger and read-only briefing](10-ml-briefing.md) | 10 | E |
+| 11 | [Runtime, infrastructure, CI and observability](11-runtime-infra.md) | 11 | D |
+| 12 | [Testing strategy, acceptance matrix and gates](12-testing-acceptance.md) | 12, 13 | A–E |
+| 13 | [Architecture decision records](13-adrs.md) | 12 (design records) | E |
+| 14 | [Implementation plan](14-implementation-plan.md) | 13 | A–E |
+| 99 | Executive summary (written after plan approval) | — | — |
+
+## Doc template
+
+Each doc: **Purpose** (2–3 lines) → **Scope / non-goals** → design sections, with a Mermaid diagram where it shows structure or sequence better than prose → **Failure modes** → **Acceptance mapping** (AC IDs this doc satisfies, with the test that proves each) → **Open questions**. Show interfaces as signatures, DDL sketches or JSON shapes, not full implementations.
+
+## Technology baseline (pin exact patch versions in lockfiles at implementation time)
+
+| Concern | Choice |
+| --- | --- |
+| Python | 3.12; `uv` workspace with one `uv.lock` |
+| API | FastAPI + Pydantic v2; SQLAlchemy 2 Core (no ORM sessions in commit paths) on psycopg 3; Alembic migrations |
+| Database | PostgreSQL 17 |
+| Web | Node 22 LTS, pnpm, React 19, TypeScript strict, Vite, TanStack Query, React Router (URL search params as filter state); `openapi-typescript` + `openapi-fetch` for the generated client |
+| Browser tests | Playwright + `@axe-core/playwright` |
+| Decision library | `packages/decision`, import name `tl_decision`; pure Python stdlib only (no numpy, no I/O, no wall clock) |
+| Analytics | DuckDB (Python), Apache DataFusion (`datafusion` Python), PyArrow for Parquet I/O and metadata |
+| Warehouse | Snowflake (`snowflake-connector-python`) in cloud; local adapter = PostgreSQL `warehouse` schema + local Parquet writer |
+| Queue / object store (local) | LocalStack (SQS + S3) in Compose; same boto3 code path as AWS |
+| Scorer runtime | AWS Lambda (Python 3.12, versioned alias `live`); local adapter calls `tl_decision` in-process through the same request/response schema |
+| ML training | scikit-learn offline only (`pipelines/ml`); artifact is JSON coefficients evaluated by `tl_decision` |
+| IaC | Terraform ≥1.9, AWS provider; kind for local Kubernetes; Kustomize overlays (`base`, `kind`, `aws`) |
+| Observability | OpenTelemetry SDK (traces, metrics) → OTel Collector → Jaeger + Prometheus locally; structured JSON logs |
+| CI | GitHub Actions with SHA-pinned actions, OIDC for cloud |
+
+## Repository layout
+
+```
+web/                      React app + generated API types (web/src/api/schema.d.ts)
+services/api/             FastAPI app (package tl_api)
+services/worker/          connector import worker, outbox dispatcher, simulation runner (package tl_worker)
+services/crm_mock/        synthetic HTTP CRM with fault scripts (package tl_crm_mock)
+services/scoring_lambda/  thin Lambda handler wrapping tl_decision (package tl_scoring_lambda)
+packages/decision/        tl_decision: features, scoring, readiness, model evaluator, policy rules
+pipelines/                export, manifest, duckdb, datafusion, parity, publish, ml (package tl_pipelines)
+infra/compose/  infra/k8s/  infra/terraform/
+tests/fixtures/           golden.yaml (readable), generator seeds; tests/ e2e + cross-service
+docs/                     architecture/ (this set), adr/, runbook.md, implementation-status.md
+```
+
+## Canonical names
+
+**Roles:** `rep`, `operator`, `svc_import`, `svc_snapshot`, `svc_delivery`. DB login roles: `tl_migrator` (owner, migrations only), `tl_app` (non-owner, `NOBYPASSRLS`), `tl_worker` (non-owner, `NOBYPASSRLS`).
+
+**Readiness status** (`ReadinessStatus`): `eligible`, `blocked`, `needs_review`, `score_unavailable`.
+
+**Reason codes** (`ReasonCode`): `RESTRICTION_ACTIVE`, `FEED_STALE`, `FEED_INCOMPLETE`, `EVIDENCE_MISSING`, `COOLDOWN_ACTIVE`, `SCORER_UNAVAILABLE`, `SCORER_TIMEOUT`. Evaluation order: restriction → feed freshness/completeness → required evidence → cooldown.
+
+**Decision actions:** `prioritize`, `defer`. **Delivery states:** `pending`, `synced`, `deferred`, `failed`, `unknown`. **Job states:** `queued`, `running`, `failed`, `complete`.
+
+**Outbox operation types:** `crm_note`, `warehouse_upsert`. **Feature names:** `interest`, `follow_up_due`, `coverage_gap`.
+
+**Versions carried on records:** `schema_version`, `feature_version` (`f1`), `decision_version` (`d1`), `policy_version` (`v4`, `v5`, …), `model_version` (`baseline-1`, challenger `lr-…`), `generation` (snapshot pointer, monotonic integer).
+
+**Core tables** (all tenant-owned tables lead with `tenant_id` in PK/unique keys): `tenants`, `brands`, `territories`, `principals`, `memberships`, `territory_assignments`, `providers`, `provider_territories`, `plan_assignments`, `event_revisions`, `quarantined_records`, `provider_state`, `feed_checkpoints`, `policy_versions`, `policy_drafts`, `policy_pointer`, `snapshots`, `snapshot_rows`, `snapshot_pointer`, `previews`, `decisions`, `audit_log`, `outbox`, `delivery_attempts`, `import_jobs`, `simulations`, `simulation_results`, `feature_flags`.
+
+**Fixed-point:** features are integer basis points `0..10000`; weights are basis points (`5000`, `3500`, `1500`); `score = round_half_up(Σ w_bp × f_bp / 1_000_000)` using integer arithmetic only.
+
+**Time:** all instants UTC, `timestamptz` in PostgreSQL, ISO-8601 with `Z` on the wire. Every evaluation takes explicit `eval_time` and `known_cut`; nothing in `tl_decision` reads a clock. Feature window is half-open `[as_of − 14d, as_of)`. Cooldown boundary: blocked while `eval_time < touch.occurred_at + cooldown`; eligible at the exact boundary.
+
+## Golden scenario anchors (hand-calculated; doc 03 owns the full fixture)
+
+| Item | Value |
+| --- | --- |
+| Snapshot as-of | Mon 2026-01-05T12:00:00Z, policy `v4` (cooldown 48h) |
+| Provider 1042 | rank 3; features interest 8000 (4 inbound / 5), follow_up_due 5000 (3.5d / 7d), coverage_gap 10000 ((4−0)/4) |
+| Score | 5000·8000 + 3500·5000 + 1500·10000 = 72,500,000 → 72.5 → **73** |
+| Tie case | a second provider at score 73 with higher provider ID ranks immediately after 1042 |
+| Digital touch | occurred Tue 2026-01-06T10:00Z, known 10:10Z; invisible at 10:05, `blocked` at 10:15 until Thu 2026-01-08T10:00Z |
+| Policy v5 | cooldown 72h; at Thu 11:00 → v4 eligible, v5 blocked until Fri 2026-01-09T10:00Z |
+| Tenants | `t-north` and `t-south`, one brand each, two territories each, overlapping provider IDs (incl. 1042) |
+
+## Acceptance ownership
+
+| AC | Primary doc | AC | Primary doc |
+| --- | --- | --- | --- |
+| 01–03 | 03 (02 for time semantics) | 14–15 | 09 |
+| 04–06 | 04, 05 | 16–17 | 10 |
+| 07 | 02 | 18–21 | 11 |
+| 08–09 | 06 | 22–23 | 12 |
+| 10–11 | 07 | all | 12 (matrix) |
+| 12–13 | 08 | | |
+
+## Registered extensions and resolved conflicts (consistency pass 1)
+
+These override anything in docs 01–13 that disagrees.
+
+| Topic | Resolution |
+| --- | --- |
+| Environment switch | `APP_ENV=demo\|test\|production` (not `TL_ENV`). Demo identity (`DEMO_AUTH`, `X-Demo-Principal`), `X-Eval-Time`, demo clock, reset and crm_mock `/_fixtures` `/_faults` exist only when `APP_ENV≠production`; the app refuses to start in production if any is enabled. |
+| Feature flags (per tenant, `feature_flags`) | `preview_cache` (off\|on), `challenger` (off\|shadow), `briefing` (off\|on). All off by default. |
+| Timing defaults | `PREVIEW_TTL_SECONDS=120`, outbox lease 60 s, `CURSOR_TTL_SECONDS=900`, `SCORER_TIMEOUT_MS=2000`, briefing deadline 2 s. |
+| Policy rule fields | `cooldown_hours` and `freshness_max_age_minutes` (=1440); stale ⇔ age **>** max. No `max_feed_age`. |
+| Evaluation input | `EvaluationInput` carries `as_of`, `eval_time`, `known_cut`. A live preview uses features from the pinned snapshot `as_of` with readiness evaluated at `eval_time`/`known_cut`. |
+| Snapshot rows | Every population provider gets a `snapshot_rows` row with `status`; `rank` is non-null only for rows `eligible` at `as_of`. The list endpoint returns ranked rows only. The population is `plan_assignments` valid at `as_of`. |
+| Snapshot pointer key | `snapshot_pointer` PK `(tenant_id, brand_id, territory_id)` with `generation`, `source_cut`. |
+| Feed completeness | `feed_checkpoints.completeness` (`complete\|incomplete\|unknown`, enum `Completeness`), plus `source_watermark` and `last_validated_sync_at`. `provider_state` references the checkpoint (`feed_checkpoint_id`), with no `feed_complete` column. Feeds: `crm_events`, `warehouse_delivery`. |
+| Idempotency lock | Transaction-scoped advisory lock on hash(tenant, actor, key) plus the unique constraint on `decisions`. Lock order: advisory → `policy_pointer` → `provider_state`. `Idempotency-Key` is required for both prioritize and defer. |
+| Policy 409 codes | `draft_version_conflict` (draft changed since the candidate version) and `policy_version_conflict` (expected prior ≠ current pointer). A publish never auto-rebases. |
+| Jaccard | `|A∩B|/|A∪B|`; empty/empty = 1.0 (10000 bp). |
+| Extra endpoints | `GET /v1/me`, `GET /v1/policies`, `GET /v1/simulations/{result_id}`, `POST /v1/snapshots/{territory_id}/rollback` (svc_snapshot/operator, audited), `POST /v1/decisions/{id}/briefing`, `GET /healthz`, `GET /readyz`. |
+| Event kinds | `inbound_response`, `outreach_completed` (optional `plan_ref`), `digital_touch`, `restriction`. Quarantine reasons: `REVISION_CONFLICT`, `MISSING_OCCURRED_AT`, `OCCURRED_AFTER_KNOWN`, `SCHEMA_INVALID`. |
+| Ports (doc 01) | `IdentityVerifier`, `ScoringPort`, `QueuePort`, `ObjectStorePort`, `WarehousePort`, `CrmClientPort`, `Clock`, `Telemetry`. |
+| Schemas | Manifest `m1`, model artifact `ma1`, cursor/preview tokens HMAC-signed with `CURSOR_HMAC_KEYS` (rotation by key id). |
+| Challenger math | Float evaluation (`math.exp`) is allowed only in the shadow challenger; baseline score/eligibility stays integer-only. |
+| Test paths | Doc 12's acceptance matrix is canonical for test file paths and markers (`@pytest.mark.ac("AC-xx")`). |
+| Fixture IDs | Tenants `t-north`/`t-south`, brands `br-north`/`br-south`, territories `north-1`, `north-2`, `south-1`, `south-2`, plans `PLAN-7`/`PLAN-S1`; event IDs `e-<provider>-<n>`. |
+
+## Owner decisions (open questions resolved)
+
+Each question was raised during design; the suggested answer below was **Accepted** by the owner on 2026-12-03 and is binding.
+
+| # | Question (docs) | Decision | Status |
+| --- | --- | --- | --- |
+| Q1 | Snowflake isolation and unload auth (01, 11) | One shared database with a row access policy on `tenant_id`; one unload role per tenant restricted to its stage prefix `tenant=<id>/`; storage integration (no static keys). | Accepted |
+| Q2 | Principal in more than one tenant (01, 04) | Not supported: one principal ↔ one tenant. `/v1/me` returns that tenant; a second membership is rejected at provisioning. | Accepted |
+| Q3 | `Idempotency-Key` on `defer` (04) | Required for both `prioritize` and `defer`. Stricter than the spec, prevents duplicate defers. | Accepted |
+| Q4 | Publish with a stale-based draft (09) | Reject with `409 draft_version_conflict`; the operator rebases explicitly by creating a new draft. No auto-rebase. | Accepted |
+| Q5 | Simulation bounds and top-K (09) | Global constants set by env (`SIM_MAX_POPULATION=20000`, `SIM_TOP_K=20`); no per-tenant override. | Accepted |
+| Q6 | Gating of test-only controls (04, 05, 11) | Triple guard: routes not mounted when `APP_ENV=production`; startup aborts if any demo/fault setting is on in production; an AC-18 test proves both. | Accepted |
+| Q7 | Browser OIDC tokens (05) | Authorization code + PKCE, tokens in memory only, silent re-auth on expiry; no refresh-token persistence. | Accepted |
+| Q8 | Mutable `snapshots.status` (02, 08) | Allowed as the only mutable snapshot column, with a DB trigger permitting only `staged→published` and `staged→failed`; `snapshot_rows` stay immutable. | Accepted |
+| Q9 | Import staging and quarantine retention (07, 02) | Stage under the object-store tenant prefix `staging/tenant=<id>/job=<id>/`; `quarantined_records.raw_payload` kept 30 days, then purged by the worker (count retained). | Accepted |
+| Q10 | Briefing flag off; unregistered names (04, 10) | Flag off → `403 feature_inactive` (fallback covers provider failures only). Register evidence key `shadow_model` and artifact type `ModelArtifact` (`ma1`). | Accepted |
+| Q11 | Briefing provider and model (10) | `BRIEFING_PROVIDER=none\|anthropic`, `BRIEFING_MODEL` from env (default `claude-haiku-5-5`); `none` locally, so the deterministic summary is used. | Accepted |
+
+## Environment-only switching (owner rule)
+
+There is no AWS or Snowflake account yet. Every external dependency has a local implementation **in the same image**, chosen at startup from `.env`; moving to production changes env values only, never code or images.
+
+| Port | Switch | Local (default) | Production |
+| --- | --- | --- | --- |
+| `IdentityVerifier` | `AUTH_MODE` | `demo` | `oidc` (+ `OIDC_ISSUERS`, `OIDC_AUDIENCE`) |
+| `ScoringPort` | `SCORER_MODE` | `local` (in-process `tl_decision`) | `lambda` (+ `SCORER_LAMBDA_ALIAS_ARN`) |
+| `QueuePort` | `QUEUE_MODE` | `memory` (unit tests) / `sqs` + `AWS_ENDPOINT_URL` → LocalStack (Compose) | `sqs` (endpoint unset) |
+| `ObjectStorePort` | `OBJECT_STORE_MODE` | `fs` (unit tests, `OBJECT_STORE_ROOT`) / `s3` → LocalStack (Compose) | `s3` |
+| `WarehousePort` | `WAREHOUSE_MODE` | `postgres` (schema `warehouse`, Parquet export via PyArrow) | `snowflake` (+ `SNOWFLAKE_*` secret refs) |
+| `CrmClientPort` | `CRM_BASE_URL` | `crm_mock` service | real CRM URL |
+| Briefing | `BRIEFING_PROVIDER` | `none` | `anthropic` (+ key via secret ref) |
+
+Adapters are selected by one factory per port in `tl_api.config` / `tl_worker.config`. Cloud adapters are implemented and contract-tested against the same port test suite as the local ones, with live calls `UNRUN` until credentials exist.
