@@ -3,6 +3,8 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
+
 from tl_platform.adapters.clock import DemoClock, SystemClock
 from tl_platform.adapters.crm import CrmHttpClient
 from tl_platform.adapters.identity import DemoIdentityVerifier, OidcIdentityVerifier
@@ -16,6 +18,7 @@ from tl_platform.adapters.warehouse import (
 )
 from tl_platform.config import Settings
 from tl_platform.ports import (
+    AuthExpired,
     Clock,
     CrmClientPort,
     IdentityVerifier,
@@ -69,11 +72,15 @@ def make_warehouse(s: Settings) -> WarehousePort:
                 pw,
                 s.snowflake_database,
                 s.snowflake_warehouse,
-            )
+            ),
+            s.snowflake_stage,
+            s.snowflake_storage_integration,
+            f"s3://{s.artifact_bucket}/" if s.artifact_bucket else None,
         )
-    if s.database_url is None:
-        raise ValueError("DATABASE_URL required for WAREHOUSE_MODE=postgres")
-    return PostgresWarehouse(s.database_url)
+    url = s.worker_database_url or s.database_url  # warehouse.events is worker-only (RLS grants)
+    if url is None:
+        raise ValueError("WORKER_DATABASE_URL or DATABASE_URL required for WAREHOUSE_MODE=postgres")
+    return PostgresWarehouse(url)
 
 
 def make_crm(s: Settings) -> CrmClientPort:
@@ -83,5 +90,20 @@ def make_crm(s: Settings) -> CrmClientPort:
         tenant_id: str, refresh: bool
     ) -> str | None:  # re-read on every call so refresh sees rotated secrets
         return Path(ref).read_text().strip() if ref else None
+
+    if s.crm_client_secret:  # production-shaped CRM: client-credentials grant per tenant
+        secret, cache = s.crm_client_secret.get_secret_value(), {}
+
+        def token(tenant_id: str, refresh: bool) -> str | None:  # noqa: F811
+            if refresh or tenant_id not in cache:
+                r = httpx.post(
+                    f"{s.crm_base_url}/oauth/token",
+                    json={"client_id": tenant_id, "client_secret": secret},
+                    timeout=15,
+                )
+                if r.status_code != 200:
+                    raise AuthExpired
+                cache[tenant_id] = r.json()["access_token"]
+            return cache[tenant_id]
 
     return CrmHttpClient(s.crm_base_url, token)

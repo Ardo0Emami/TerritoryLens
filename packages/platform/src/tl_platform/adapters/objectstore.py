@@ -1,7 +1,19 @@
 from pathlib import Path
 from typing import Any
 
-from tl_platform.ports import ObjectExists
+from tl_platform.ports import ObjectExists, ObjectStorePort
+
+
+def put_once(store: ObjectStorePort, key: str, data: bytes) -> bool:
+    """Write-once put that tolerates an identical retry. True if written, False if kept;
+    raises ObjectExists if the key holds different bytes (never overwritten)."""
+    try:
+        store.put(key, data)
+        return True
+    except ObjectExists:
+        if store.get(key) == data:
+            return False
+        raise
 
 
 class FsObjectStore:

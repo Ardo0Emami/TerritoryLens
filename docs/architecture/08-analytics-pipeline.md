@@ -33,7 +33,7 @@ flowchart TD
   F -.->|readers keep| L[last good snapshot]
 ```
 
-The runner is `python -m tl_pipelines.run --tenant <id> --as-of <ts> --known-through <ts> [--resume <run_id>]`. Cloud adapter: Snowflake + S3. Local adapter: PostgreSQL `warehouse` schema + `LocalStack` S3 (same boto3 code path) or a filesystem object-store adapter with the identical key layout; the manifest schema and every validator are shared.
+The runner is `python -m tl_pipelines run --tenant <id> --brand <id> --as-of <ts> --known-through <ts> [--resume <run_id>] [--publish]`, with `publish --tenant --brand --run-id` and `rollback --tenant --brand --territory --target-snapshot --expected-generation --reason` (implemented in C4; modules `tl_pipelines.{common,manifest,export,features,audit,parity,publish,run}`). A run is scoped to one tenant and one brand (the policy and feed parameters are per brand) and covers all its territories. Cloud adapter: Snowflake + S3. Local adapter: PostgreSQL `warehouse` schema + `LocalStack` S3 (same boto3 code path) or a filesystem object-store adapter with the identical key layout; the manifest schema and every validator are shared. Adapters and stores come from the `WarehousePort`/`ObjectStorePort` factories, so `.env` alone switches them.
 
 ## Export contract
 
@@ -41,12 +41,12 @@ The runner is `python -m tl_pipelines.run --tenant <id> --as-of <ts> --known-thr
 | --- | --- |
 | Scope | exactly one tenant and one as-of date per run; the export query filters `tenant_id = :t` and `known_at <= :known_through`; any other tenant value found in a file is a `CROSS_SCOPE` failure |
 | Run prefix | `s3://<bucket>/tenant=<tenant_id>/run=<run_id>/`; `run_id` is a UUIDv7 minted before export; the prefix is write-once |
-| Objects | `population/part-0000.parquet`, `events/part-NNNN.parquet` (target 128 MiB, row groups 128k rows), `manifest.json` last |
+| Objects | `population/part-0000.parquet`, `events/part-NNNN.parquet` (target 128 MiB, row groups 128k rows), `manifest.json` last. The port method `WarehousePort.export_events(tenant_id, known_through, prefix, store)` writes `events/`; the exporter then lists it and hashes each object |
 | Immutability | each object is written once with `If-None-Match: *`; versioning on; a key in an accepted manifest is never overwritten (see Retry) |
 | Encryption | SSE-KMS with the tenant-pipeline CMK, enforced by bucket policy (`s3:x-amz-server-side-encryption = aws:kms`); local adapter records `encryption: "local-none"` and the validator allows it only when `adapter = local` |
 | Cut | `as_of` (Mon 2026-01-05T12:00:00Z in golden) and `known_through` (ingest-visible cut, inclusive) are both explicit UTC inputs; nothing reads a clock |
-| Population reference | `population/` holds the manifest-bounded provider list `(provider_id, brand_id, territory_id)`; the manifest carries its key, hash and row count; engines never derive the population from events, which is how zero-event providers survive |
-| Event columns | `tenant_id, event_id, source_revision int, known_at ts_us_utc, occurred_at ts_us_utc NULL, provider_id NULL, event_type, is_tombstone bool` |
+| Population reference | `population/` holds the manifest-bounded provider list `(provider_id, brand_id, territory_id, specialty, plan_id, target_contacts, plan_valid_from, plan_valid_to, restrictions)` (plan and restrictions are the readiness facts, read from the operational database); the manifest carries its key, hash and row count; engines never derive the population from events, which is how zero-event providers survive |
+| Event columns | `tenant_id, event_id, source_revision int, known_at ts_us_utc, occurred_at ts_us_utc NULL, provider_id NULL, event_type, is_tombstone bool, plan_ref NULL`. `warehouse.events.payload` carries `{provider_id, event_type, occurred_at, known_at, is_tombstone, plan_ref}` |
 | Snowflake unload | `COPY INTO @stage/... FILE_FORMAT=(TYPE=PARQUET) HEADER=TRUE MAX_FILE_SIZE=134217728` with no `ORDER BY` reliance; ordering is never assumed, the engines sort |
 
 ## Manifest
@@ -59,11 +59,14 @@ The runner is `python -m tl_pipelines.run --tenant <id> --as-of <ts> --known-thr
   "tenant_id": "t-north",
   "run_id": "01943c7a-5d10-7c2e-9b41-0a8f3e5d7c11",
   "created_at": "2026-01-05T12:30:00Z",
-  "adapter": "snowflake",
+  "adapter": "snowflake",            // postgres | snowflake
+  "encryption": "sse-kms",           // local-none only when adapter = postgres
   "feature_version": "f1",
   "as_of": "2026-01-05T12:00:00Z",
   "known_through": "2026-01-05T11:00:00Z",
-  "parameters": { "window_days": 14, "qualifying_event_types": ["digital_touch"], "policy_version": "v4" },
+  "parameters": { "window_days": 14, "qualifying_event_types": ["digital_touch"], "policy_version": "v4",
+                  "brand_id": "br-north", "policy_rules": {"schema_version": 1, "cooldown_hours": 48, "freshness_max_age_minutes": 1440},
+                  "feed_completeness": "complete", "last_validated_sync_at": "2026-01-05T11:30:00Z" },
   "population": { "key": "tenant=t-north/run=01943c7a-.../population/part-0000.parquet",
                   "version_id": "3sL4kqtJlcpXroDTDmJ", "sha256": "9f2c...e1", "rows": 3 },
   "objects": [
@@ -76,7 +79,7 @@ The runner is `python -m tl_pipelines.run --tenant <id> --as-of <ts> --known-thr
 }
 ```
 
-`manifest_digest` is SHA-256 over the canonical JSON (sorted keys, no whitespace, digest field omitted). Object `key` values are relative to the bucket and must start with the run prefix.
+`manifest_digest` is SHA-256 over the canonical JSON (sorted keys, no whitespace, digest field omitted, defaults included). Object `key` values are relative to the bucket and must start with the run prefix. `version_id` is nullable: `ObjectStorePort` exposes no version ids, so it is recorded only if an adapter supplies it and is not validated (S3 versioning is `UNRUN`).
 
 ## Validation rules (manifest and inputs)
 
@@ -91,7 +94,7 @@ Run in order; the first failing class stops the run and writes an `audit_log` ro
 | `TAMPERED` | recomputed SHA-256 differs, or Parquet footer row count differs from `rows`, or sums differ from `expected` |
 | `CROSS_SCOPE` | any row with `tenant_id` other than the manifest tenant, population provider outside the brand/territory scope, or `as_of` not equal to the requested as-of |
 | `CUT_VIOLATION` | any `known_at > known_through`; such rows are an export defect, not filtered silently |
-| `INVALID_RECORD` | duplicate `(event_id, source_revision)` with differing content, missing `event_id`, `source_revision < 1`; counted and written to `quarantined_records` (reason `REVISION_CONFLICT` for differing duplicates, otherwise `SCHEMA_INVALID`); a nonzero count fails the run unless the manifest `expected.quarantine_rows` declares it |
+| `INVALID_RECORD` | duplicate `(event_id, source_revision)` with differing content, missing `event_id`, `source_revision < 1`; the run fails and the audit row names the reason (`REVISION_CONFLICT` or `SCHEMA_INVALID`). Writing `quarantined_records` and `expected.quarantine_rows` are not implemented in C4 |
 
 Rows that are structurally valid but have a null `provider_id` (null group) or null `occurred_at` are not rejected; their treatment is defined below.
 
@@ -116,7 +119,7 @@ Null timestamp representation: `latest_touch_at` is SQL `NULL` / Parquet null in
 
 ## DuckDB feature and staging outline
 
-Reads Parquet through `read_parquet` on the manifest-declared keys only (no globbing).
+Reads the manifest-declared objects only (no globbing): the validator loads them through `ObjectStorePort` into Arrow tables, which are registered in DuckDB and DataFusion (so S3 needs no `httpfs`). `plan_ref` and the population columns above feed the facts.
 
 ```sql
 CREATE VIEW resolved AS
@@ -138,7 +141,7 @@ FROM read_parquet($population) p LEFT JOIN windowed w USING (provider_id)
 GROUP BY p.provider_id;
 ```
 
-Feature values (`interest`, `follow_up_due`, `coverage_gap`, basis points) are computed from `provider_agg` and event-type counts by the same integer formulas as `tl_decision.features`; the SQL only supplies raw counts and timestamps. Staging then calls `tl_decision.rank_provider` per row (score, status, reason codes) and sorts by `score DESC, provider_id ASC`, writing `snapshot_rows` through a PostgreSQL `COPY` into a staged snapshot. Plan evidence: `EXPLAIN ANALYZE` output.
+`provider_agg` is the engine-parity surface. Staging takes the revision-resolved events from DuckDB (`resolved`, not windowed) and calls `tl_decision.evaluate` per population row (features `f1`, readiness at `as_of`, score, reason codes), then `rank_rows` per territory (`score DESC, provider_id ASC`). `snapshot_rows` are inserted with a batched `executemany`, not `COPY`. Plan evidence: `EXPLAIN ANALYZE` output.
 
 ## DataFusion audit outline
 
@@ -172,7 +175,7 @@ For each population provider compare `eligible_event_count` (int) and `latest_to
   "scalars": {"null_group_events": [1, 1], "null_time_events": [1, 1]}, "status": "pass" }
 ```
 
-Any mismatch, missing provider, extra provider, or non-canonical null sets `status = fail`, blocks publication and writes the diff (first 50 rows) into the audit event. Retained evidence per run, stored under `tenant=<id>/run=<run_id>/_evidence/` (written after the manifest, not part of it): DuckDB `EXPLAIN ANALYZE` text, DataFusion `EXPLAIN VERBOSE` plus physical plan, input row counts per object, output row counts, `parity_report.json`, engine versions. Digests of these files are stored in the staged snapshot metadata.
+Any mismatch, missing provider, extra provider, or non-canonical null sets `status = fail`, blocks publication, stages nothing and writes the diff (first 50 rows) into an `audit_log` row `pipeline.run_rejected` (`code: PARITY`). Retained evidence per run, stored under `tenant=<id>/run=<run_id>/_evidence/` (written after the manifest, not part of it): DuckDB `EXPLAIN ANALYZE` text, DataFusion `EXPLAIN VERBOSE` plus physical plan, input row counts per object, output row counts, `parity_report.json`, engine versions. Digests of these files are stored in `snapshots.coverage.evidence` of the staged snapshot (with `parity_digest` and `base_generation`, the pointer generation read when the run started).
 
 ## Hand-calculated parity fixture
 
@@ -200,7 +203,7 @@ Expected (hand-calculated):
 | 1043 | 1 | 2025-12-22T12:00:00Z | E5 tombstoned; E6 on inclusive start |
 | 1044 | 0 | null | zero-event provider, still emitted |
 
-Scalars: `null_group_events = 1` (E7), `null_time_events = 1` (E8). Naive mistakes the fixture traps: ignoring the correction gives 1042 count 3; ignoring the tombstone gives 1043 count 2 and latest `2026-01-01T08:00Z`; inner-joining drops 1044; coercing null to epoch breaks parity on 1044. Both engines are asserted against this table directly, not only against each other. A mutation test (`TL_PARITY_FAULT=drop_tombstone` flips one engine) must yield `status = fail`.
+Scalars: `null_group_events = 1` (E7), `null_time_events = 1` (E8). Naive mistakes the fixture traps: ignoring the correction gives 1042 count 3; ignoring the tombstone gives 1043 count 2 and latest `2026-01-01T08:00Z`; inner-joining drops 1044; coercing null to epoch breaks parity on 1044. Both engines are asserted against this table directly, not only against each other. A mutation test (`TL_PARITY_FAULT=drop_tombstone` flips the DuckDB engine; honoured only when `APP_ENV` is `demo` or `test`) must yield `status = fail`.
 
 ## Publication transaction
 
@@ -222,7 +225,7 @@ INSERT INTO audit_log(... action='snapshot.publish', details={prior_generation, 
 COMMIT;
 ```
 
-`:expected_generation` is read when the run starts, so a delayed old job fails CAS after any newer release. A first publish for a scope inserts the pointer with generation 1 guarded by the unique key. `:now_param` is passed in; the pipeline holds the only clock read at the process edge.
+`snapshots.generation` is a per-scope creation sequence assigned at staging (`max + 1`, retried on a unique-key race); the pointer generation is separate and also advances on rollback, so after a rollback the two differ. A stale release is audited as `pipeline.run_rejected` with `code: STALE_RELEASE`. `:expected_generation` is read when the run starts, so a delayed old job fails CAS after any newer release. A first publish for a scope inserts the pointer with generation 1 guarded by the unique key. `:now_param` is passed in; the pipeline holds the only clock read at the process edge.
 
 ## Controlled rollback
 

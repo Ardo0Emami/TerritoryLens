@@ -30,6 +30,13 @@ class _Note(BaseModel):  # extra fields ignored, missing required ones invalid
     updated_at: str
 
 
+class _Page(BaseModel):
+    events: list[dict[str, Any]]
+    next_cursor: str | None
+    cut: int
+    has_more: bool
+
+
 class CrmHttpClient:
     """get_token(tenant_id, refresh) -> bearer or None; refresh=True forces a new credential."""
 
@@ -120,3 +127,19 @@ class CrmHttpClient:
         if r.status_code == 200:
             return self._receipt(r)
         raise PermanentError(r.status_code)
+
+    def events(
+        self, tenant_id: str, *, cursor: str | None = None, limit: int = 200, cut: int | None = None
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"limit": limit}
+        if cursor:
+            params["cursor"] = cursor
+        elif cut is not None:  # the vendor honors `cut` on the first page only
+            params["cut"] = cut
+        r = self._request("GET", tenant_id, "/v1/events", params=params)
+        if r.status_code != 200 or len(r.content) > MAX_BYTES:
+            raise PermanentError(r.status_code)
+        try:
+            return _Page.model_validate_json(r.content).model_dump()
+        except ValidationError as e:
+            raise PermanentError(r.status_code) from e

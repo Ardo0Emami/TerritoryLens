@@ -20,6 +20,9 @@ class MemoryQueue:
     def ack(self, receipt: str) -> None:
         self._inflight.pop(receipt, None)
 
+    def extend(self, receipt: str, seconds: int) -> None:
+        pass
+
 
 class SqsQueue:
     def __init__(
@@ -56,3 +59,8 @@ class SqsQueue:
 
     def ack(self, receipt: str) -> None:
         self._sqs().delete_message(QueueUrl=self._url, ReceiptHandle=receipt)
+
+    def extend(self, receipt: str, seconds: int) -> None:
+        self._sqs().change_message_visibility(
+            QueueUrl=self._url, ReceiptHandle=receipt, VisibilityTimeout=seconds
+        )

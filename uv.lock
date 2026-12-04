@@ -1024,6 +1024,7 @@ dependencies = [
     { name = "pyyaml" },
     { name = "sqlalchemy" },
     { name = "tl-decision" },
+    { name = "tl-pipelines" },
     { name = "tl-platform" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -1038,6 +1039,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6" },
     { name = "sqlalchemy", specifier = ">=2" },
     { name = "tl-decision", editable = "packages/decision" },
+    { name = "tl-pipelines", editable = "pipelines" },
     { name = "tl-platform", editable = "packages/platform" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.55.0" },
 ]
@@ -1094,6 +1096,7 @@ dependencies = [
     { name = "boto3" },
     { name = "httpx" },
     { name = "psycopg", extra = ["binary"] },
+    { name = "pyarrow" },
     { name = "pydantic-settings" },
     { name = "pyjwt", extra = ["crypto"] },
     { name = "snowflake-connector-python" },
@@ -1107,6 +1110,7 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.44.18" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
+    { name = "pyarrow", specifier = ">=26.0.1" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
     { name = "snowflake-connector-python", specifier = ">=5.2.0" },

@@ -38,8 +38,13 @@ class Settings(BaseSettings):
     snowflake_password: SecretStr | None = None
     snowflake_database: str | None = None
     snowflake_warehouse: str | None = None
+    snowflake_stage: str | None = (
+        None  # external stage on the artifact bucket (storage integration)
+    )
+    snowflake_storage_integration: str | None = None
 
     crm_base_url: str = "http://crm_mock:8081"
+    crm_client_secret: SecretStr | None = None  # OAuth client credentials (id = tenant)
     crm_auth_secret_ref: str | None = None  # path of a file holding the bearer token
 
     briefing_provider: Literal["none", "anthropic"] = "none"

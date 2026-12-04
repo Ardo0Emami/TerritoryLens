@@ -1,0 +1,21 @@
+# Hand-calculated parity fixture (doc 08). The expected table lives as literals in
+# tests/pipelines/test_two_engine_parity.py; the tables in doc 08 win over this file.
+tenant: t-north
+brand: br-north
+territory: north-1
+as_of: "2026-01-05T12:00:00Z"        # window [2025-12-22T12:00Z, 2026-01-05T12:00Z)
+known_through: "2026-01-05T11:00:00Z"
+qualifying: [digital_touch]
+population: [1042, 1043, 1044]
+events:
+  - {id: E1, rev: 1, provider: 1042, occurred_at: "2025-12-30T09:00:00Z", known_at: "2025-12-30T09:05:00Z", type: digital_touch}
+  - {id: E1, rev: 2, provider: 1042, occurred_at: "2025-12-21T09:00:00Z", known_at: "2026-01-05T09:00:00Z", type: digital_touch}   # late correction out of the window
+  - {id: E2, rev: 1, provider: 1042, occurred_at: "2025-12-31T10:00:00Z", known_at: "2025-12-31T10:05:00Z", type: digital_touch}
+  - {id: E3, rev: 1, provider: 1042, occurred_at: "2026-01-02T15:00:00Z", known_at: "2026-01-02T15:05:00Z", type: inbound_response}
+  - {id: E4, rev: 1, provider: 1042, occurred_at: "2026-01-05T12:00:00Z", known_at: "2026-01-05T12:00:00Z", type: digital_touch}   # exclusive end, known after the cut
+  - {id: E8, rev: 1, provider: 1042, occurred_at: null, known_at: "2026-01-02T00:00:00Z", type: inbound_response}
+  - {id: E9, rev: 1, provider: 1042, occurred_at: "2026-01-03T10:00:00Z", known_at: "2026-01-05T11:30:00Z", type: digital_touch}   # known after the cut
+  - {id: E5, rev: 1, provider: 1043, occurred_at: "2026-01-01T08:00:00Z", known_at: "2026-01-01T08:05:00Z", type: digital_touch}
+  - {id: E5, rev: 2, provider: 1043, occurred_at: "2026-01-01T08:00:00Z", known_at: "2026-01-04T08:00:00Z", type: digital_touch, tombstone: true}
+  - {id: E6, rev: 1, provider: 1043, occurred_at: "2025-12-22T12:00:00Z", known_at: "2025-12-22T12:05:00Z", type: digital_touch}   # inclusive start
+  - {id: E7, rev: 1, provider: null, occurred_at: "2026-01-02T00:00:00Z", known_at: "2026-01-02T00:05:00Z", type: inbound_response}   # null group

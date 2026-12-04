@@ -75,6 +75,8 @@ class QueuePort(Protocol):
     def send(self, body: str) -> None: ...
     def receive(self, max_messages: int = 1) -> list[Message]: ...
     def ack(self, receipt: str) -> None: ...
+    def extend(self, receipt: str, seconds: int) -> None:
+        """Heartbeat: push the visibility deadline of an in-flight message."""
 
 
 class ObjectStorePort(Protocol):
@@ -91,9 +93,19 @@ class WarehousePort(Protocol):
 
     def events(self, tenant_id: str) -> list[dict[str, Any]]: ...
 
+    def export_events(
+        self, tenant_id: str, known_through: datetime, prefix: str, store: ObjectStorePort
+    ) -> None:
+        """Unload this tenant's events with known_at <= known_through as Parquet under
+        `<prefix>events/` (doc 08). Never overwrites: an existing object is kept if identical."""
+
 
 class CrmClientPort(Protocol):
     def upsert_note(
         self, tenant_id: str, external_ref: str, body: Mapping[str, Any]
     ) -> NoteReceipt: ...
     def find_note(self, tenant_id: str, external_ref: str) -> NoteReceipt | None: ...
+    def events(
+        self, tenant_id: str, *, cursor: str | None = None, limit: int = 200, cut: int | None = None
+    ) -> dict[str, Any]:
+        """One page {events, next_cursor, cut, has_more}; `cut` pins the first page."""

@@ -11,6 +11,7 @@ dependencies = [
     "pyyaml>=6",
     "sqlalchemy>=2",
     "tl-decision",
+    "tl-pipelines",
     "tl-platform",
     "uvicorn[standard]>=0.55.0",
 ]
@@ -25,3 +26,4 @@ packages = ["src/tl_api"]
 [tool.uv.sources]
 tl-decision = { workspace = true }
 tl-platform = { workspace = true }
+tl-pipelines = { workspace = true }

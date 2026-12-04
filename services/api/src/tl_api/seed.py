@@ -3,6 +3,7 @@ because the app roles cannot write events, state or snapshot rows)."""
 
 import hashlib
 import json
+import os
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -10,8 +11,12 @@ from typing import Any
 
 import yaml
 from sqlalchemy import Connection, Engine, text
+from tl_pipelines.run import run_pipeline
+from tl_platform.adapters.objectstore import FsObjectStore
+from tl_platform.adapters.warehouse import PostgresWarehouse
+from tl_platform.ports import ObjectStorePort
 
-from tl_api.facts import iso, parse, publish_snapshot
+from tl_api.facts import iso, parse
 
 # shortcut: path is relative to the repo checkout (editable workspace install), not packaged
 GOLDEN = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "golden.yaml"
@@ -30,8 +35,10 @@ def _ins(conn: Connection, sql: str, **p: Any) -> None:
     conn.execute(text(sql), p)
 
 
-def seed(admin: Engine, *, reset: bool = False) -> bool:
-    """Seed the golden scenario. Returns False if already seeded (and not `reset`)."""
+def seed(admin: Engine, *, reset: bool = False, store: ObjectStorePort | None = None) -> bool:
+    """Seed the golden scenario. Returns False if already seeded (and not `reset`). The Monday
+    snapshot is built through the analytics pipeline (events -> warehouse -> export -> engines ->
+    publish), not written directly."""
     doc = yaml.safe_load(GOLDEN.read_text(encoding="utf-8"))
     as_of = parse(doc["snapshot"]["as_of"])
     assert as_of is not None
@@ -39,11 +46,50 @@ def seed(admin: Engine, *, reset: bool = False) -> bool:
     with admin.begin() as c:
         if reset:
             c.execute(text("TRUNCATE tenants, principals CASCADE"))
+            c.execute(text("TRUNCATE warehouse.events"))
         elif c.execute(text("SELECT 1 FROM principals LIMIT 1")).first():  # principals: no RLS
             return False
         for tenant, t in doc["tenants"].items():
             _seed_tenant(c, doc, tenant, t, as_of, max(syncs))
+    store = store or FsObjectStore(os.environ.get("OBJECT_STORE_ROOT", "/tmp/tl-object-store"))
+    warehouse = PostgresWarehouse("", engine=admin)  # the seed role may read and write it
+    for tenant, t in doc["tenants"].items():
+        warehouse.upsert_events(
+            [
+                {
+                    "tenant_id": tenant,
+                    "event_id": e["id"],
+                    "revision": e.get("rev", 1),
+                    "payload": {
+                        "provider_id": e["provider"],
+                        "event_type": e["kind"],
+                        "occurred_at": e["occurred_at"],
+                        "known_at": e.get("known_at") or iso(_known(e)),
+                        "is_tombstone": e.get("tombstone", False),
+                        "plan_ref": e.get("plan_ref"),
+                    },
+                }
+                for e in t["events"]
+            ]
+        )
+        run_pipeline(
+            engine=admin,
+            warehouse=warehouse,
+            store=store,
+            tenant_id=tenant,
+            brand_id=t["brand"],
+            as_of=as_of,
+            known_through=as_of,
+            now=as_of,
+            publish=True,
+        )
     return True
+
+
+def _known(e: dict[str, Any]) -> datetime:
+    occ = parse(e["occurred_at"])
+    assert occ is not None
+    return occ + timedelta(minutes=5)
 
 
 def sync_feeds(admin: Engine, at: datetime) -> None:
@@ -223,5 +269,3 @@ def _seed_tenant(
                     m=pid_,
                     r=terr,
                 )
-    for terr in t["territories"]:
-        publish_snapshot(c, tenant, brand, terr, as_of)

@@ -63,6 +63,7 @@ def engines(pg):
     migrator = create_engine(pg.url("migrator", pg.main))
     with migrator.begin() as c:
         c.execute(text("TRUNCATE tenants CASCADE"))
+        c.execute(text("TRUNCATE warehouse.events"))  # the demo seed loads it
         for t, b, terr, snap in (
             ("t-north", "br-north", "north-1", "00000000-0000-0000-0000-00000000000a"),
             ("t-south", "br-south", "south-1", "00000000-0000-0000-0000-00000000000b"),
