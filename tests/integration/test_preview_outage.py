@@ -81,3 +81,28 @@ def test_valid_preview_is_persisted_scoped_and_short_lived(api):
 def test_blocked_preview_cannot_authorize(api):
     b = api.preview("rep-north", 1042, "north-1", "2026-01-06T10:15:00Z").json()
     assert b["status"] == "blocked" and b["can_prioritize"] is False and b["preview_ref"]
+
+
+# AC-06 (commit side): an outage or a stale preview can never turn into a prioritize decision
+
+
+def test_outage_gives_no_preview_so_prioritize_cannot_commit(make_flow):
+    flow = make_flow(api_over={"scorer_fault": "timeout"})
+    flow.set_clock(flow.FRI_10, sync=True)
+    flow.set_clock(flow.FRI_1005)
+    pv = flow.preview()
+    assert pv["status"] == "score_unavailable" and pv["preview_ref"] is None
+    missing = flow.decide("outage-key-001", pv)  # no preview_ref at all
+    assert missing.status_code == 422
+    forged = flow.decide("outage-key-002", {"preview_ref": "not.a.token"})
+    assert (forged.status_code, forged.json()["error"]["code"]) == (400, "preview_invalid")
+    assert flow.counts() == (0, 0, 0)
+
+
+def test_a_preview_stale_after_an_outage_is_rejected_with_no_mutation(flow):
+    pv = flow.ready()
+    flow.set_clock("2026-01-09T10:20:00Z")  # the user came back after the TTL
+    r = flow.decide("stale-key-0009", pv)
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "preview_expired")
+    assert flow.counts() == (0, 0, 0)
+    assert flow.one("SELECT count(*) FROM previews WHERE consumed_by_key IS NOT NULL") == 0

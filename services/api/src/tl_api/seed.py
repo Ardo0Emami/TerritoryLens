@@ -1,7 +1,6 @@
 """Loads tests/fixtures/golden.yaml into the database (demo/test only; runs as the owner role
 because the app roles cannot write events, state or snapshot rows)."""
 
-import hashlib
 import json
 import os
 import uuid
@@ -14,9 +13,9 @@ from sqlalchemy import Connection, Engine, text
 from tl_pipelines.run import run_pipeline
 from tl_platform.adapters.objectstore import FsObjectStore
 from tl_platform.adapters.warehouse import PostgresWarehouse
+from tl_platform.digest import event_digest
+from tl_platform.facts import iso, parse
 from tl_platform.ports import ObjectStorePort
-
-from tl_api.facts import iso, parse
 
 # shortcut: path is relative to the repo checkout (editable workspace install), not packaged
 GOLDEN = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "golden.yaml"
@@ -180,7 +179,8 @@ def _seed_tenant(
         occ = parse(e["occurred_at"])
         assert occ is not None
         known = parse(e.get("known_at")) or occ + timedelta(minutes=5)
-        payload = json.dumps({"plan_ref": e.get("plan_ref")}, sort_keys=True)
+        vendor_payload = {"plan_ref": e["plan_ref"]} if "plan_ref" in e else {}
+        payload = json.dumps(vendor_payload, sort_keys=True)
         _ins(
             c,
             "INSERT INTO event_revisions (tenant_id, source_event_id, source_revision, "
@@ -196,7 +196,17 @@ def _seed_tenant(
             d=e.get("tombstone", False),
             ka=known,
             pl=payload,
-            dg="sha256:" + hashlib.sha256(payload.encode()).hexdigest(),
+            dg=event_digest(
+                {  # exactly what the CRM vendor sends for this event (crm_mock.load_golden)
+                    "provider_id": e["provider"],
+                    "kind": e["kind"],
+                    "schema_version": 1,
+                    "occurred_at": e["occurred_at"],
+                    "known_at": e.get("known_at") or iso(known),
+                    "tombstone": e.get("tombstone", False),
+                    "payload": vendor_payload,
+                }
+            ),
         )
         if e["kind"] == "digital_touch":
             touch[e["provider"]] = (e["id"], occ, known)

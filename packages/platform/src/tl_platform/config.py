@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     crm_base_url: str = "http://crm_mock:8081"
     crm_client_secret: SecretStr | None = None  # OAuth client credentials (id = tenant)
     crm_auth_secret_ref: str | None = None  # path of a file holding the bearer token
+    crm_note_idempotent: bool = True  # false: the CRM ignores external_ref (doc 07 section 7)
+    demo_clock_file: str | None = None  # demo/test only: shares the demo clock with the dispatcher
 
     briefing_provider: Literal["none", "anthropic"] = "none"
     briefing_model: str = "claude-haiku-5-5"
@@ -77,6 +79,7 @@ class Settings(BaseSettings):
                     ("DEMO_AUTH", bool(self.demo_auth)),
                     ("DEMO_CONTROLS", self.demo_controls),
                     ("SCORER_FAULT", bool(self.scorer_fault)),
+                    ("DEMO_CLOCK_FILE", bool(self.demo_clock_file)),
                 )
                 if v
             ]

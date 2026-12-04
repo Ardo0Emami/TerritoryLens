@@ -63,7 +63,17 @@ input, select { border: 1px solid #7f9399; border-radius: 4px; padding: .45rem .
 .badge-blocked { background: var(--bad-bg); color: var(--bad); }
 .badge-needs_review { background: var(--warn-bg); color: var(--warn); }
 .badge-score_unavailable { background: var(--off-bg); color: var(--off); }
+.badge-d-pending { background: var(--off-bg); color: var(--off); }
+.badge-d-synced { background: var(--ok-bg); color: var(--ok); }
+.badge-d-deferred, .badge-d-unknown { background: var(--warn-bg); color: var(--warn); }
+.badge-d-failed { background: var(--bad-bg); color: var(--bad); }
 .reason { font-size: .875rem; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1.25rem; margin: .5rem 0 1rem; }
+.facts dt { color: var(--muted); font-size: .875rem; }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.confirm { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: .5rem; }
+.confirm h3 { margin: .5rem 0; font-size: 1rem; }
+.confirm label { display: grid; gap: .25rem; max-width: 28rem; font-size: .875rem; color: var(--muted); }
 
 .notice { border-left: 4px solid var(--teal); background: var(--card); padding: .75rem 1rem; margin: 1rem 0; border-radius: 0 6px 6px 0; }
 .notice[role='alert'] { border-color: var(--bad); }

@@ -38,7 +38,11 @@ class _Page(BaseModel):
 
 
 class CrmHttpClient:
-    """get_token(tenant_id, refresh) -> bearer or None; refresh=True forces a new credential."""
+    """get_token(tenant_id, refresh) -> bearer or None; refresh=True forces a new credential.
+
+    `idempotent=False` is the CRM that ignores external_ref (doc 07 section 7): notes go out with
+    POST, and an outcome that may have been processed (timeout after send, 5xx other than 503) is
+    raised as AmbiguousOutcome at once instead of being retried."""
 
     def __init__(
         self,
@@ -48,9 +52,13 @@ class CrmHttpClient:
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
         rand: Callable[[], float] = random.random,
+        idempotent: bool = True,
+        retries: int = MAX_RETRIES,
+        timeout: httpx.Timeout = TIMEOUT,
     ) -> None:
-        self._http = httpx.Client(base_url=base_url, timeout=TIMEOUT, transport=transport)
+        self._http = httpx.Client(base_url=base_url, timeout=timeout, transport=transport)
         self._token, self._sleep, self._rand = get_token, sleep, rand
+        self.supports_idempotent_upsert, self._retries = idempotent, retries
 
     def _delay(self, n: int, resp: httpx.Response | None) -> float:
         ra = (
@@ -69,6 +77,7 @@ class CrmHttpClient:
 
     def _request(self, method: str, tenant_id: str, path: str, **kw: Any) -> httpx.Response:
         refreshed, n = False, 0
+        safe = self.supports_idempotent_upsert or method == "GET"  # blind retry allowed
         while True:
             tok = self._token(tenant_id, refreshed)
             headers = {"Authorization": f"Bearer {tok}"} if tok else {}
@@ -83,11 +92,17 @@ class CrmHttpClient:
                 if resp.status_code not in TRANSIENT:
                     return resp
                 last: Exception = TransientError(f"http {resp.status_code}")
+                if not safe and resp.status_code not in (429, 503):
+                    raise AmbiguousOutcome(f"http {resp.status_code} after send")
             except httpx.ReadTimeout:
                 last = AmbiguousOutcome("read timeout after send")
-            except (httpx.ConnectTimeout, httpx.TransportError):
+            except (httpx.ConnectTimeout, httpx.ConnectError):
                 last = TransientError("connection failure")
-            if n == MAX_RETRIES:
+            except httpx.TransportError:
+                last = AmbiguousOutcome("connection lost after send")
+            if isinstance(last, AmbiguousOutcome) and not safe:
+                raise last  # never blindly resend a non-idempotent write
+            if n == self._retries:
                 if isinstance(last, TransientError) and resp is not None:
                     last.retry_after = (
                         self._delay(n, resp) if resp.headers.get("Retry-After") else None
@@ -115,18 +130,39 @@ class CrmHttpClient:
     def upsert_note(
         self, tenant_id: str, external_ref: str, body: Mapping[str, Any]
     ) -> NoteReceipt:
-        r = self._request("PUT", tenant_id, f"/v1/notes/{external_ref}", json=dict(body))
+        if self.supports_idempotent_upsert:
+            r = self._request("PUT", tenant_id, f"/v1/notes/{external_ref}", json=dict(body))
+        else:  # the CRM assigns its own id; the decision id travels in the body only
+            r = self._request("POST", tenant_id, "/v1/notes", json=dict(body))
         if r.status_code in (200, 201):
             return self._receipt(r)
         raise PermanentError(r.status_code)
 
     def find_note(self, tenant_id: str, external_ref: str) -> NoteReceipt | None:
+        if not self.supports_idempotent_upsert:  # best effort: search by the ref in the body
+            r = self._request("GET", tenant_id, "/v1/notes", params={"external_ref": external_ref})
+            if r.status_code != 200:
+                raise PermanentError(r.status_code)
+            found = r.json().get("notes", [])
+            return {**self._receipt_of(found[0]), "external_ref": external_ref} if found else None
         r = self._request("GET", tenant_id, f"/v1/notes/{external_ref}")
         if r.status_code == 404:
             return None
         if r.status_code == 200:
             return self._receipt(r)
         raise PermanentError(r.status_code)
+
+    @staticmethod
+    def _receipt_of(d: dict[str, Any]) -> NoteReceipt:
+        try:
+            n = _Note.model_validate(d)
+        except ValidationError as e:
+            raise PermanentError(200) from e
+        return {
+            "receipt_id": n.receipt_id,
+            "external_ref": n.external_ref,
+            "remote_updated_at": n.updated_at,
+        }
 
     def events(
         self, tenant_id: str, *, cursor: str | None = None, limit: int = 200, cut: int | None = None

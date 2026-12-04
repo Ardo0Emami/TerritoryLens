@@ -4,7 +4,8 @@ import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigat
 import { ApiError, principal, probeDemo, usePrincipal } from './api/client'
 import { useMe } from './lib/useMe'
 import { Notice, QueryState } from './lib/ui'
-import { Inactive, NotAvailable, Policies } from './screens/Inactive'
+import { DecisionStatus } from './screens/DecisionStatus'
+import { NotAvailable, Policies } from './screens/Inactive'
 import { ProviderDetail } from './screens/ProviderDetail'
 import { TerritoryList } from './screens/TerritoryList'
 
@@ -95,7 +96,7 @@ export function App() {
         <Route index element={<Home />} />
         <Route path="t/:territoryId" element={<TerritoryList />} />
         <Route path="t/:territoryId/providers/:providerId" element={<ProviderDetail />} />
-        <Route path="decisions/:id" element={<Inactive title="Delivery status" wp="C3">Recording a decision and tracking its delivery to the CRM is not available in this build yet.</Inactive>} />
+        <Route path="decisions/:id" element={<DecisionStatus />} />
         <Route path="policies/*" element={<Policies />} />
         <Route path="*" element={<NotAvailable />} />
       </Route>

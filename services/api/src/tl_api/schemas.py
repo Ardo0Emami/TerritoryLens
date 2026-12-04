@@ -1,7 +1,8 @@
+import re
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class SnapshotMeta(BaseModel):
@@ -88,6 +89,12 @@ class LatestReadiness(BaseModel):
     policy_version: str
 
 
+class DeliveryRef(BaseModel):
+    decision_id: str
+    state: Literal["pending", "synced", "deferred", "failed", "unknown"]
+    updated_at: datetime
+
+
 class RecommendationDetail(BaseModel):
     provider: ProviderRef
     snapshot: DetailSnapshot
@@ -97,7 +104,7 @@ class RecommendationDetail(BaseModel):
     evidence: list[Evidence]
     coverage: Coverage
     latest_readiness: LatestReadiness | None
-    delivery: None = None  # decisions arrive with doc 06; "null when none recorded"
+    delivery: DeliveryRef | None = None  # latest decision for this provider, if any
     as_of_notice: Literal["historical"] = "historical"
 
 
@@ -169,3 +176,52 @@ class Me(BaseModel):
 class Health(BaseModel):
     status: Literal["ok"]
     degraded: list[str]
+
+
+class DecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["prioritize", "defer"]
+    provider_id: int
+    territory_id: str = Field(min_length=1, max_length=64)
+    snapshot_ref: str = Field(min_length=1, max_length=256)
+    preview_ref: str | None = Field(default=None, max_length=512)
+    reason: str | None = Field(default=None, max_length=280)
+
+    @model_validator(mode="after")
+    def _shape(self) -> Self:
+        if (self.action == "prioritize") != (self.preview_ref is not None):
+            raise ValueError("preview_ref is required for prioritize and forbidden for defer")
+        if self.reason is not None:
+            if self.action != "defer":
+                raise ValueError("reason applies to defer only")
+            if re.search(r"[\x00-\x1f\x7f]", self.reason):
+                raise ValueError("control characters are not allowed")
+        return self
+
+
+class Delivery(BaseModel):
+    state: Literal["pending", "synced", "deferred", "failed", "unknown"]
+    attempts: int
+    last_attempt_at: datetime | None
+    updated_at: datetime
+    message: str | None
+    receipt_id: str | None
+    outbox_id: str | None
+    error_class: str | None
+
+
+class Decision(BaseModel):
+    decision_id: str
+    action: Literal["prioritize", "defer"]
+    provider_id: int
+    territory_id: str
+    snapshot_as_of: datetime
+    created_at: datetime
+    versions: Versions
+    state_version: int | None
+    evidence_ids: list[str]
+    delivery: Delivery
+
+
+class OutboxRetry(BaseModel):
+    state: Literal["pending"]

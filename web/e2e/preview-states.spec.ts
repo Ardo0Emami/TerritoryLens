@@ -10,7 +10,7 @@ const open = async (page: import('@playwright/test').Page) => {
 }
 const PREVIEW = /decision-preview/
 
-test('valid preview is labelled live; decisions are inactive and send nothing', async ({ page, request }) => {
+test('valid preview is labelled live; Prioritize asks for confirmation and sends nothing until then', async ({ page, request }) => {
   const posts: string[] = []
   page.on('request', (r) => r.method() === 'POST' && posts.push(r.url()))
   await setClock(request, DT_10_05)
@@ -18,9 +18,18 @@ test('valid preview is labelled live; decisions are inactive and send nothing', 
   await expect(d.getByText('Eligible')).toBeVisible()
   await expect(d.getByText('Live preview evidence').or(d.getByText(/Live preview evidence: none/))).toBeVisible()
   const prioritize = d.getByRole('button', { name: 'Prioritize' })
-  await expect(prioritize).toHaveAttribute('aria-disabled', 'true')
-  await prioritize.click({ force: true })
+  await expect(prioritize).toHaveAttribute('aria-disabled', 'false')
+  await prioritize.click()
+  await expect(d.getByRole('heading', { name: 'Confirm prioritize' })).toBeVisible()
+  await d.getByRole('button', { name: 'Cancel' }).click()
   expect(posts.filter((u) => u.includes('/v1/decisions'))).toEqual([])
+})
+
+test('blocked preview explains why Prioritize is disabled while Defer stays available', async ({ page, request }) => {
+  await setClock(request, DT_10_15)
+  const d = await open(page)
+  await expect(d.getByRole('button', { name: 'Defer' })).toBeEnabled()
+  await expect(d.getByRole('button', { name: 'Prioritize' })).toHaveAttribute('aria-disabled', 'true')
 })
 
 test('blocked preview explains why Prioritize is disabled', async ({ page, request }) => {
@@ -37,6 +46,7 @@ test('a preview expires after its TTL and says so', async ({ page, request }) =>
   await expect(d).toContainText('Preview expires in')
   await page.clock.fastForward(125_000)
   await expect(d.getByText('This preview expired')).toBeVisible()
+  await expect(d.getByRole('button', { name: 'Prioritize' })).toHaveAttribute('aria-disabled', 'true')
 })
 
 // SCORER_FAULT is an API start-up setting, so the outage response is injected at the network edge;
@@ -56,6 +66,7 @@ test('scorer outage: typed panel, snapshot context kept, Prioritize inactive, no
   const prioritize = d.getByRole('button', { name: 'Prioritize' })
   await expect(prioritize).toHaveAttribute('aria-disabled', 'true')
   await prioritize.click({ force: true })
+  await expect(d.getByRole('heading', { name: /Confirm/ })).toHaveCount(0)
   expect(posts).toEqual([])
 })
 

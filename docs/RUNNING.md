@@ -20,7 +20,7 @@ Copy-Item .env.example .env      # Linux/macOS: cp .env.example .env
 tl demo
 ```
 
-Builds the images (first run: several minutes), starts `postgres`, `migrate`, `api` and `web` (`crm_mock` starts with `docker compose up`; the demo script does not need it until C2), waits for `/readyz`, seeds the golden dataset and prints:
+Builds the images (first run: several minutes), starts `postgres`, `migrate`, `api`, `web`, `crm_mock` and `dispatcher` (the outbox dispatcher that delivers CRM notes), waits for `/readyz`, seeds the golden dataset and prints:
 
 ```
 TerritoryLens demo: http://127.0.0.1:8080
@@ -66,7 +66,7 @@ docker compose -f infra/compose/compose.yaml run --rm worker uv run python -m tl
 docker compose -f infra/compose/compose.yaml logs -f worker      # job progress, warehouse delivery
 ```
 
-The worker pages the CRM under a fixed cut, stages pages under `staging/tenant=<id>/job=<id>/`, applies everything in one transaction, then advances `feed_checkpoints` (`crm_events`) and delivers `warehouse_upsert` rows (`warehouse_delivery` checkpoint). Status: `import_jobs`, `quarantined_records` (reason codes), `audit_log` (`import.revision_conflict`). Note the demo seed writes `event_revisions` with its own payload digests, so importing the golden events over a seeded database reports `REVISION_CONFLICT` for every event and leaves the feed `incomplete`; run `tl demo-reset` afterwards, or import into an unseeded database.
+The worker pages the CRM under a fixed cut, stages pages under `staging/tenant=<id>/job=<id>/`, applies everything in one transaction, then advances `feed_checkpoints` (`crm_events`) and delivers `warehouse_upsert` rows (`warehouse_delivery` checkpoint). Status: `import_jobs`, `quarantined_records` (reason codes), `audit_log` (`import.revision_conflict`). The demo seed and the importer share one event digest (`tl_platform.digest`), so importing the golden events over a seeded database reports no conflicts.
 
 **DLQ redrive.** A message that is received 5 times without being acknowledged moves to `tl-import-dlq`. Inspect `import_jobs.error_class` for the job, fix the cause (credentials, CRM outage, code), then move the messages back, keeping their job IDs:
 
@@ -80,6 +80,34 @@ EOF'
 ```
 
 (On AWS the same call works without an endpoint; LocalStack 3.8 may not implement `StartMessageMoveTask`, then receive from the DLQ and `send_message` the same body to `tl-import`.) Never build new job IDs for a redrive. `tl smoke-import` is the Compose-level check: it needs LocalStack and `crm_mock`, runs the real worker process against its own throwaway database and queues, enqueues an import for `t-south` and expects the checkpoint at the vendor cut (6) and six warehouse rows; it does not touch the demo data.
+
+### Prioritize, watch delivery, script CRM faults, retry (C3)
+
+Friday journey in the UI (policy `v4`; the v5 publication arrives in D1): set the clock to the Friday sync, then to 10:05, and sign in as `rep-north`.
+
+```sh
+curl -s -XPOST localhost:8080/_demo/clock -H 'content-type: application/json' -d '{"now":"2026-01-09T10:00:00Z","sync":true}'
+curl -s -XPOST localhost:8080/_demo/clock -H 'content-type: application/json' -d '{"now":"2026-01-09T10:05:00Z"}'
+```
+
+Open territory `north-1`, provider 1042, click Preview (eligible), then Prioritize and Record prioritize. The app opens Delivery status: the CRM note shows Pending, then Synced with the CRM receipt (it polls every 3 seconds while pending). Defer is available for any provider, needs no preview and sends no CRM note. The same flow through the API: `POST /v1/providers/1042/decision-preview`, then `POST /v1/decisions` with an `Idempotency-Key` header (8-64 characters) and the `preview_ref`; `GET /v1/decisions/{id}` shows `delivery` (`state`, `attempts`, `last_attempt_at`, `receipt_id`). Repeating the request with the same key and body returns the original decision (`Idempotent-Replayed: true`); the same key with a different body is `409 idempotency_key_reuse`; a changed policy, provider state or feed since the preview is `409 dependency_changed` with `details.changed`.
+
+The dispatcher is the `dispatcher` Compose service (`python -m tl_worker dispatcher`; add `--scale dispatcher=2` for two, leases make that safe). It shares the demo clock with the API through the `democlock` volume (`DEMO_CLOCK_FILE`), so its pre-dispatch recheck evaluates at the demo time; leases and backoff use the wall clock. Logs: `docker compose -f infra/compose/compose.yaml logs -f dispatcher`.
+
+Script a CRM fault before prioritizing, for example a 429 and then a lost answer after the note was stored (the control token is in `.env.example`):
+
+```sh
+docker compose -f infra/compose/compose.yaml run --rm toolbox sh -c '
+  H="X-Control-Token: dev-crm-control-token"
+  curl -s -XPUT http://crm_mock:8081/_faults -H "$H" -H "content-type: application/json" -d "{\"rules\":[
+    {\"match\":{\"method\":\"PUT\",\"path\":\"/v1/notes/*\",\"nth\":[1]},\"action\":{\"type\":\"status\",\"status\":429,\"headers\":{\"Retry-After\":\"5\"}}},
+    {\"match\":{\"method\":\"PUT\",\"path\":\"/v1/notes/*\",\"nth\":[1]},\"action\":{\"type\":\"timeout_after_commit\",\"hold_ms\":15000}}]}"
+  curl -s http://crm_mock:8081/_fixtures/state -H "$H"   # notes: exactly one per decision'
+```
+
+The CRM client retries inside one attempt (429 honours Retry-After, a lost answer is retried with the same `external_ref`), so the note still lands once; the Delivery status screen shows the attempts. Backoff between attempts is 5 s doubling to 15 min, with at most 8 attempts, then the item is `failed` (`attempts_exhausted`). To see that, script a permanent `503` (`"status":503`, no `nth`), prioritize, and wait. An operator (`op-north`) retries a failed item with the Retry delivery button on Delivery status or `POST /v1/outbox/{outbox_id}/retry` (`outbox_id` is in the decision's `delivery`); clear the fault first (`curl -XDELETE http://crm_mock:8081/_faults -H "$H"`), then it returns to `pending` and the dispatcher delivers it.
+
+A state change between commit and dispatch (for example a restriction applied to the provider) makes the dispatcher withhold the note: delivery is `deferred` with the reason, the decision is untouched. A CRM that ignores `external_ref` is the `CRM_NOTE_IDEMPOTENT=false` variant (with the mock started as `NOTE_MODE=non_idempotent`): a timeout after send leaves the item `unknown` and it is never resent blindly; settle it with `docker compose -f infra/compose/compose.yaml run --rm dispatcher uv run python -m tl_worker reconcile` (finds the note by decision id, then `synced`), adding `--resend` or `--abandon` when none was found.
 
 ## 3. Replay the golden timeline
 
@@ -116,7 +144,7 @@ tl ac05-perf       # AC-05: 10,000 providers, writes evidence/ac05/ac05-perf.jso
 tl smoke-import    # C2: enqueue-import against LocalStack + crm_mock + a worker process
 ```
 
-- `verify-unit`: decision core, adapters, contracts. `verify-int`: PostgreSQL integration tests (RLS, API, golden cuts, demo clock sync); each session creates and drops a throwaway `tl_test_*` database as `tl_app` / `tl_worker`.
+- `verify-unit`: decision core, adapters, contracts. `verify-int`: PostgreSQL integration tests (RLS, API, golden cuts, demo clock sync, decision commit and races, outbox delivery with scripted CRM faults and two dispatchers); each session creates and drops a throwaway `tl_test_*` database as `tl_app` / `tl_worker`.
 - `web-check`: tsc, Vitest, and a check that the generated client `web/src/api/schema.d.ts` matches the API.
 - `verify-e2e`: runs on the host. It rebuilds `web`, resets the demo data, adds 60 providers (`tests/e2e/bulk_seed.py`), then runs the Playwright specs (the perf spec is skipped here) in the `playwright` service (image built from `infra/docker/playwright.Dockerfile` on Docker Hub's `node:22-bookworm`; no Microsoft registry needed). It resets the demo data, so do not run it while you depend on it. First run builds the image (about 7 minutes); reports are in `web/test-results/`. `ac05-perf` does the same with 10,000 providers, runs only `ac05-perf.spec.ts`, resets the demo data again afterwards and rewrites the small committed evidence file.
 
@@ -148,4 +176,4 @@ Environment only: no code change, no rebuild, same image. Copy `.env.production.
 
 ## Not yet available
 
-Decisions and policy screens (C3, D1), localstack, worker and observability services (C and D gates), and the kind smoke test.
+Policy screens (D1), observability services (D gate) and the kind smoke test.

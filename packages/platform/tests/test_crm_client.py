@@ -120,3 +120,25 @@ def test_find_note_404_is_none_and_malformed_body_is_permanent() -> None:
     respx.get(URL).respond(200, json={"receipt_id": "r1"})
     with pytest.raises(PermanentError):
         client([]).find_note("t-north", "d-1")
+
+
+@respx.mock
+def test_non_idempotent_write_is_never_resent_after_an_ambiguous_outcome() -> None:
+    route = respx.post("http://crm.test/v1/notes").mock(side_effect=httpx.ReadTimeout("t"))
+    c = CrmHttpClient("http://crm.test", sleep=lambda s: None, idempotent=False)
+    with pytest.raises(AmbiguousOutcome):
+        c.upsert_note("t-north", "d-1", {"external_ref": "d-1"})
+    assert route.call_count == 1  # a blind retry could store a second note
+
+
+@respx.mock
+def test_non_idempotent_write_retries_only_what_was_not_processed() -> None:
+    route = respx.post("http://crm.test/v1/notes").mock(
+        side_effect=[httpx.Response(429), httpx.Response(201, json=OK)]
+    )
+    c = CrmHttpClient("http://crm.test", sleep=lambda s: None, idempotent=False)
+    assert c.upsert_note("t-north", "d-1", {})["receipt_id"] == "r1"
+    assert route.call_count == 2
+    respx.post("http://crm.test/v1/notes").respond(500)  # processed or not: unknowable
+    with pytest.raises(AmbiguousOutcome):
+        c.upsert_note("t-north", "d-1", {})

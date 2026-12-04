@@ -1,4 +1,5 @@
-"""Entry points: `python -m tl_worker provision | enqueue-import --tenant T | import-worker`."""
+"""Entry points: `python -m tl_worker provision | enqueue-import --tenant T | import-worker |
+dispatcher [--once] | reconcile [--resend | --abandon]`."""
 
 import argparse
 import json
@@ -11,6 +12,7 @@ from tl_platform.adapters.clock import SystemClock
 from tl_platform.config import Settings
 from tl_platform.db import make_engine
 from tl_platform.factory import (
+    make_clock,
     make_crm,
     make_object_store,
     make_queue,
@@ -18,6 +20,7 @@ from tl_platform.factory import (
 )
 from tl_platform.ports import WarehousePort
 
+from tl_worker import outbox
 from tl_worker.delivery import deliver_all
 from tl_worker.importer import MAX_RECEIVES, VISIBILITY_S, ImportDeps, enqueue_import, run_once
 
@@ -58,10 +61,18 @@ def build(s: Settings) -> tuple[ImportDeps, WarehousePort]:
     return deps, make_warehouse(s)
 
 
+def build_dispatcher(s: Settings) -> outbox.Dispatcher:
+    assert s.worker_database_url, "WORKER_DATABASE_URL required"
+    engine: Engine = make_engine(s.worker_database_url)
+    # leases and backoff run on the wall clock; the recheck uses the demo clock when one is shared
+    return outbox.Dispatcher(engine, make_crm(s), SystemClock().now, make_clock(s).now)
+
+
 def main(
     argv: list[str],
     built: tuple[ImportDeps, WarehousePort] | None = None,
     settings: Settings | None = None,
+    dispatcher: outbox.Dispatcher | None = None,
 ) -> int:
     ap = argparse.ArgumentParser(prog="tl_worker")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -69,12 +80,28 @@ def main(
     sub.add_parser("deliver-warehouse")
     sub.add_parser("enqueue-import").add_argument("--tenant", required=True)
     sub.add_parser("import-worker").add_argument("--once", action="store_true")
+    sub.add_parser("dispatcher").add_argument("--once", action="store_true")
+    rc = sub.add_parser("reconcile")
+    rc.add_argument("--resend", action="store_true", help="unknown and not found: send again")
+    rc.add_argument("--abandon", action="store_true", help="unknown and not found: mark failed")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     s = settings or Settings()
     if a.cmd == "provision":
         provision(s)
         return 0
+    if a.cmd in ("dispatcher", "reconcile"):
+        disp = dispatcher or build_dispatcher(s)
+        if a.cmd == "reconcile":
+            print(
+                outbox.reconcile(disp, "resend" if a.resend else "abandon" if a.abandon else None)
+            )
+            return 0
+        while True:
+            if not outbox.run_once(disp):
+                if a.once:
+                    return 0
+                time.sleep(2)
     d, wh = built or build(s)
     if a.cmd == "enqueue-import":
         print(enqueue_import(d, a.tenant))

@@ -15,12 +15,12 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 from sqlalchemy import text
 from tl_decision.types import Evaluation, ReadinessStatus
 from tl_platform.db import tenant_tx
+from tl_platform.facts import Context, evaluate_at, load_context, load_facts
 from tl_platform.ports import ScorerTimeout, ScorerUnavailable
 
 from tl_api import schemas as s
 from tl_api.auth import Actor, authenticate, authorize, authorized
 from tl_api.errors import ERRORS, ApiError, not_found
-from tl_api.facts import Context, evaluate_at, load_context, load_facts
 
 router = APIRouter(prefix="/v1", dependencies=[Depends(authenticate)], responses=ERRORS)
 SORT = "score_desc_provider_asc"
@@ -326,6 +326,16 @@ def recommendation_detail(
         et = eval_time(request)
         facts = load_facts(conn, tenant, cx, tok["r"], [provider_id], et)
         ev = evaluate_at(tenant, cx, facts[provider_id], snap.as_of.astimezone(UTC), et)
+        last = conn.execute(
+            text(
+                "SELECT d.decision_id::text, COALESCE(o.state, 'deferred'), "
+                "COALESCE(o.updated_at, d.recorded_at) FROM decisions d LEFT JOIN outbox o ON "
+                "o.tenant_id = d.tenant_id AND o.decision_id = d.decision_id AND "
+                "o.operation_type = 'crm_note' WHERE d.tenant_id = :t AND d.provider_id = :p "
+                "AND d.territory_id = :r ORDER BY d.recorded_at DESC LIMIT 1"
+            ),
+            {"t": tenant, "p": provider_id, "r": tok["r"]},
+        ).first()
     return {
         "provider": {"id": provider_id, "name": row.display_name, "specialty": row.specialty},
         "snapshot": {
@@ -357,6 +367,9 @@ def recommendation_detail(
             "recorded_at": et,
             "policy_version": cx.policy_version,
         },
+        "delivery": {"decision_id": last[0], "state": last[1], "updated_at": last[2]}
+        if last
+        else None,
     }
 
 

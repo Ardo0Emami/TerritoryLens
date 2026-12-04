@@ -19,6 +19,21 @@ export const StatusBadge = ({ status }: { status: string }) => (
   </span>
 )
 
+const DELIVERY: Record<string, [string, string]> = {
+  pending: ['Pending', '…'],
+  synced: ['Synced', '✓'],
+  deferred: ['Deferred', '–'],
+  failed: ['Failed', '✕'],
+  unknown: ['Unknown', '?'],
+}
+
+/** Delivery state: text + glyph + colour, like readiness. */
+export const DeliveryBadge = ({ state }: { state: string }) => (
+  <span className={`badge badge-d-${state}`}>
+    <span aria-hidden="true">{DELIVERY[state]?.[1]}</span> {DELIVERY[state]?.[0] ?? state}
+  </span>
+)
+
 /** Rank is a different visual vocabulary (square plate) from readiness (pill). */
 export const RankPlate = ({ rank }: { rank: number | null }) => <span className="plate">{rank == null ? 'unranked' : `#${rank}`}</span>
 

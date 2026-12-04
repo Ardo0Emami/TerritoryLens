@@ -39,7 +39,9 @@ export function ProviderDetail() {
             <section aria-labelledby="rec">
               <h2 id="rec">Recorded readiness</h2>
               {d.latest_readiness ? <><ReadinessCell r={d.latest_readiness} /> <span className="muted">recorded <Utc iso={d.latest_readiness.recorded_at} />, policy {d.latest_readiness.policy_version}</span></> : <p className="muted">No readiness recorded.</p>}
-              <p className="muted">No decision recorded for this provider.</p>
+              {d.delivery
+                ? <p>Latest decision: <Link to={`/decisions/${d.delivery.decision_id}`}>delivery {d.delivery.state}</Link> <span className="muted">updated <Utc iso={d.delivery.updated_at} /></span></p>
+                : <p className="muted">No decision recorded for this provider.</p>}
             </section>
             <button ref={opener} onClick={() => { setNonce((n) => n + 1); setParams((p) => (p.set('panel', 'preview'), p)) }}>Preview</button>
             {open && (

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 C="docker compose -f infra/compose/compose.yaml"
 U=http://127.0.0.1:8080
 up() {
-  $C up -d --build web
+  $C up -d --build web dispatcher
   until curl -sf $U/readyz >/dev/null; do sleep 2; done
   curl -sf -XPOST $U/_demo/${1:-seed} >/dev/null
 }

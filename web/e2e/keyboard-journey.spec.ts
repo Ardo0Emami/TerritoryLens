@@ -21,9 +21,10 @@ test('list to detail to preview dialog and back using only the keyboard', async 
 
   await expect(dialog.getByRole('button', { name: 'Defer' })).toBeVisible()
   await tabTo(page, dialog.getByRole('button', { name: 'Defer' }))
-  // decisions are inactive until C3: focusable, but they say why
+  // Prioritize is inactive for a blocked provider (focusable, with the reason); Defer is active
   await expect(dialog.getByRole('button', { name: 'Prioritize' })).toHaveAttribute('aria-disabled', 'true')
   await expect(dialog.getByRole('button', { name: 'Defer' })).toHaveAttribute('aria-describedby', 'why-d')
+  await expect(dialog.getByRole('button', { name: 'Defer' })).toBeEnabled()
 
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()

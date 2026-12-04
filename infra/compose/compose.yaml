@@ -65,8 +65,10 @@ services:
     volumes:
       - ../..:/work
       - uvcache:/root/.cache/uv
+      - democlock:/democlock
     environment:
       <<: *py_env
+      DEMO_CLOCK_FILE: /democlock/now
       APP_ENV: demo
       AUTH_MODE: demo
       DEMO_AUTH: enabled
@@ -160,6 +162,30 @@ services:
       crm_mock:
         condition: service_healthy
 
+  # Outbox dispatcher (doc 06): leases crm_note rows and delivers them to the CRM. Scale with
+  # `docker compose up -d --scale dispatcher=2`; leases and fencing make that safe.
+  dispatcher:
+    image: tl-toolbox
+    working_dir: /work
+    command: ["uv", "run", "python", "-m", "tl_worker", "dispatcher"]
+    volumes:
+      - ../..:/work
+      - uvcache:/root/.cache/uv
+      - democlock:/democlock
+    environment:
+      <<: *py_env
+      APP_ENV: demo
+      DEMO_AUTH: enabled
+      DEMO_CONTROLS: "true"
+      DEMO_CLOCK_FILE: /democlock/now
+      CRM_BASE_URL: http://crm_mock:8081
+      CRM_CLIENT_SECRET: ${CRM_MOCK_CLIENT_SECRET:-dev-crm-client-secret}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      crm_mock:
+        condition: service_healthy
+
   web:
     image: tl-web
     build:
@@ -190,6 +216,7 @@ services:
       - web
 
 volumes:
+  democlock:
   pgdata:
   uvcache:
   webmodules:

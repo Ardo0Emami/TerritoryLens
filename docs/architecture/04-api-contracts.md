@@ -131,7 +131,7 @@ Scorer outage is **not** an HTTP error: preview returns `200` with `status: "sco
 | --- | --- |
 | `limit` | integer 1-50, default 50 (also the maximum for any list) |
 | `specialty` filter | repeatable, at most 10 values, each 1-64 chars `[A-Za-z0-9 &/-]`; normalized (trimmed, case-folded, de-duplicated, sorted) |
-| Query string | 2 KiB; `cursor` 512 chars; `snapshot_ref`/`preview_ref` 256 chars |
+| Query string | 2 KiB; `cursor` 512 chars; `snapshot_ref` 256 chars; `preview_ref` 512 chars (the signed token is about 254 characters with demo ids) |
 | JSON body | 16 KiB (`/simulation` 64 KiB); depth 8; arrays at most 100 items |
 | `reason` (defer) | 0-280 chars, control characters rejected |
 | `Idempotency-Key` | 8-64 chars `[A-Za-z0-9_-]` |
@@ -217,7 +217,7 @@ Rollback or failed validation returns the error and leaves no decision or outbox
 
 ### 7.6 `GET /v1/decisions/{id}`
 
-`200`: decision body as in 7.5 plus `delivery: {"state": "pending|synced|deferred|failed|unknown", "attempts": 2, "last_attempt_at": "...Z", "updated_at": "...Z", "message": "CRM accepted note"|null}`. `404` if outside scope. Delivery text contains no CRM payload content.
+`200`: decision body as in 7.5. `delivery` is `{"state": "pending|synced|deferred|failed|unknown", "attempts": 2, "last_attempt_at": "...Z"|null, "updated_at": "...Z", "message": "CRM accepted the note."|null, "receipt_id": "rcpt-4"|null, "outbox_id": "..."|null, "error_class": "..."|null}` (`outbox_id` is what an operator passes to retry). The body also carries `territory_id`, `state_version` and `evidence_ids`. `404` if outside scope. Delivery text contains no CRM payload content.
 
 ### 7.7 `GET /v1/policies`
 

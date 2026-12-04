@@ -164,7 +164,7 @@ class NoteReceipt(TypedDict):  receipt_id: str; external_ref: str; remote_update
 | AmbiguousOutcome (timeout after send) | `pending`; retry with the same ref (safe) | `unknown`; no automatic resend |
 | PermanentError | `failed` | `failed` |
 
-For `unknown`, reconciliation uses `find_note`; for the non-idempotent variant `find_note` is a best-effort search by decision ID embedded in the note body. Result: found, then `synced` with the discovered receipt; not found and operator confirms, then `pending` (explicit resend) or `failed`. The receipt is written in the same fenced update that moves the state to `synced`. The golden scenario uses the idempotent variant: 429 then success-with-timeout then retry with the same ref gives one stored note and one receipt.
+For `unknown`, reconciliation (`python -m tl_worker reconcile [--resend | --abandon]`) uses `find_note`; for the non-idempotent variant `find_note` is a best-effort search by decision ID embedded in the note body. Result: found, then `synced` with the discovered receipt; not found and operator confirms, then `pending` (explicit resend) or `failed`. The receipt is written in the same fenced update that moves the state to `synced`. The golden scenario uses the idempotent variant: 429 then success-with-timeout then retry with the same ref gives one stored note and one receipt.
 
 ## 8. DLQ redrive and reconciliation procedures
 

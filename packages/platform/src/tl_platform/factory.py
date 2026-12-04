@@ -30,7 +30,7 @@ from tl_platform.ports import (
 
 
 def make_clock(s: Settings) -> Clock:
-    return DemoClock(datetime.now(UTC)) if s.demo_controls else SystemClock()
+    return DemoClock(datetime.now(UTC), s.demo_clock_file) if s.demo_controls else SystemClock()
 
 
 def make_identity(s: Settings) -> IdentityVerifier:
@@ -106,4 +106,4 @@ def make_crm(s: Settings) -> CrmClientPort:
                 cache[tenant_id] = r.json()["access_token"]
             return cache[tenant_id]
 
-    return CrmHttpClient(s.crm_base_url, token)
+    return CrmHttpClient(s.crm_base_url, token, idempotent=s.crm_note_idempotent)

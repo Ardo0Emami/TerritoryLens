@@ -4,6 +4,7 @@ import { api, unwrap } from '../api/client'
 import type { components } from '../api/schema'
 import { ErrorNotice, Notice, Reasons, StatusBadge, Utc } from '../lib/ui'
 import { useMe } from '../lib/useMe'
+import { DecisionButtons } from './DecisionPanel'
 
 type Preview = components['schemas']['PreviewScored'] | components['schemas']['PreviewUnavailable']
 type Evidence = components['schemas']['Evidence']
@@ -26,20 +27,9 @@ export const Contributions = ({ rows }: { rows: Contribution[] }) => (
   </table>
 )
 
-/** Decisions arrive with C3: both buttons are focusable but inactive, with the reason attached. */
-export function DecisionButtons({ canPrioritize }: { canPrioritize: boolean }) {
-  const why = canPrioritize ? 'Recording decisions is not available in this build yet.' : 'This provider is not eligible for a live prioritize decision.'
-  return (
-    <div className="actions">
-      <button aria-disabled="true" aria-describedby="why-p">Prioritize</button>
-      <span id="why-p" className="muted">{why}</span>
-      <button aria-disabled="true" aria-describedby="why-d">Defer</button>
-      <span id="why-d" className="muted">Recording decisions is not available in this build yet.</span>
-    </div>
-  )
-}
+type Ctx = { territoryId: string; providerId: number; snapshot: string; onStale: () => void }
 
-export function PreviewBody({ p, remainingS }: { p: Preview; remainingS: number | null }) {
+export function PreviewBody({ p, remainingS, ctx: c }: { p: Preview; remainingS: number | null; ctx: Ctx }) {
   const ctx = p.historical_context
   const context = (
     <p className="muted">Snapshot context (historical): rank {ctx.rank ?? 'none'}, score {ctx.score ?? 'none'}, as of <Utc iso={ctx.snapshot_as_of} />.</p>
@@ -51,7 +41,7 @@ export function PreviewBody({ p, remainingS }: { p: Preview; remainingS: number 
           The scorer did not answer at <Utc iso={p.evaluated_at} />. No eligibility claim is made.
         </Notice>
         {context}
-        <DecisionButtons canPrioritize={false} />
+        <DecisionButtons {...c} previewRef={null} canPrioritize={false} prioritizeWhy="The live check is unavailable, so Prioritize cannot be recorded." />
       </>
     )
   const expired = remainingS !== null && remainingS <= 0
@@ -66,7 +56,7 @@ export function PreviewBody({ p, remainingS }: { p: Preview; remainingS: number 
       {context}
       <EvidenceTable rows={p.evidence} label="Live preview evidence" />
       <Contributions rows={p.contributions} />
-      <DecisionButtons canPrioritize={p.can_prioritize && !expired} />
+      <DecisionButtons {...c} previewRef={p.preview_ref} canPrioritize={p.can_prioritize && !expired} prioritizeWhy={p.can_prioritize ? 'Run the preview again to prioritize.' : 'This provider is not eligible for a live prioritize decision.'} />
     </>
   )
 }
@@ -93,7 +83,7 @@ export function PreviewPanel({ territoryId, providerId, snapshot, nonce, onClose
       <h2 id="pv" ref={h} tabIndex={-1}>Live preview</h2>
       {q.isPending && <p role="status" aria-busy="true">Running live check</p>}
       {q.isError && <ErrorNotice error={q.error} onRetry={onRetry} />}
-      {d && <PreviewBody p={d} remainingS={remainingS} />}
+      {d && <PreviewBody p={d} remainingS={remainingS} ctx={{ territoryId, providerId, snapshot, onStale: onRetry }} />}
       <div className="actions">
         {d?.status === 'score_unavailable' && <button onClick={onRetry}>Retry preview</button>}
         <button onClick={() => dlg.current?.close()}>Close</button>

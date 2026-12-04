@@ -101,6 +101,8 @@ class WarehousePort(Protocol):
 
 
 class CrmClientPort(Protocol):
+    supports_idempotent_upsert: bool
+
     def upsert_note(
         self, tenant_id: str, external_ref: str, body: Mapping[str, Any]
     ) -> NoteReceipt: ...

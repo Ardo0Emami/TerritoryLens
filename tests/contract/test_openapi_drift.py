@@ -18,6 +18,9 @@ def test_every_v1_route_is_documented_with_the_error_envelope():
         ("get", "/v1/territories/{territory_id}/recommendations"),
         ("get", "/v1/providers/{provider_id}/recommendation-detail"),
         ("post", "/v1/providers/{provider_id}/decision-preview"),
+        ("post", "/v1/decisions"),
+        ("get", "/v1/decisions/{decision_id}"),
+        ("post", "/v1/outbox/{outbox_id}/retry"),
     }
     served = {(m, p) for p, ops in spec["paths"].items() if p.startswith("/v1") for m in ops}
     assert served == documented

@@ -260,11 +260,29 @@ def create_app(
 
     if note_mode == "non_idempotent":  # no external ref honored: every call is a new note
 
+        @v1.get("/notes")
+        async def search_notes(
+            external_ref: str, g: tuple[str, list[dict[str, Any]]] = Depends(gate)
+        ) -> dict[str, Any]:  # best-effort lookup by the ref carried in the note body (doc 07 s7)
+            notes = st.notes.get(g[0], {}).values()
+            return {
+                "notes": [
+                    receipt(n, False)
+                    for n in notes
+                    if n["body"].get("external_ref") == external_ref
+                ]
+            }
+
         @v1.post("/notes", status_code=201)
         async def post_note(
             body: dict[str, Any], g: tuple[str, list[dict[str, Any]]] = Depends(gate)
         ) -> dict[str, Any]:
-            return receipt(store(g[0], f"auto-{st.seq + 1}", body), True)
+            n = store(g[0], f"auto-{st.seq + 1}", body)
+            for a in g[1]:
+                if a["type"] == "timeout_after_commit":  # stored; the answer never arrives
+                    await asyncio.sleep(a.get("hold_ms", 30000) / 1000)
+                    raise HTTPException(504, "timeout_after_commit")
+            return receipt(n, True)
 
     app.include_router(v1)
 

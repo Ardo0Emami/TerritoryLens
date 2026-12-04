@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import Engine, text
 from tl_platform.adapters.objectstore import put_once
 from tl_platform.db import tenant_tx
+from tl_platform.digest import event_digest
 from tl_platform.ports import (
     AmbiguousOutcome,
     AuthExpired,
@@ -63,20 +64,6 @@ def _iso(v: Any) -> datetime | None:
     except ValueError:
         return None
     return t.astimezone(UTC) if t.tzinfo else None
-
-
-def _digest(e: dict[str, Any]) -> str:
-    body = {
-        k: e.get(k)
-        for k in ("provider_id", "kind", "schema_version", "occurred_at", "known_at", "tombstone")
-    }
-    body["payload"] = e.get("payload")
-    return (
-        "sha256:"
-        + hashlib.sha256(
-            json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
-        ).hexdigest()
-    )
 
 
 def _reason(e: dict[str, Any], providers: set[int]) -> str | None:
@@ -233,7 +220,7 @@ def _apply(d: ImportDeps, tenant: str, jid: str, cut: int, events: list[dict[str
             why = _reason(e, providers)
             key = (e.get("event_id"), e.get("revision"))
             if why is None:
-                dg = _digest(e)
+                dg = event_digest(e)
                 if known.setdefault(key, dg) != dg:
                     why = "REVISION_CONFLICT"
                 elif key in seen:
@@ -281,7 +268,7 @@ def _apply(d: ImportDeps, tenant: str, jid: str, cut: int, events: list[dict[str
                 d=e["tombstone"],
                 ka=_iso(e["known_at"]),
                 pl=json.dumps(e["payload"], sort_keys=True),
-                dg=_digest(e),
+                dg=event_digest(e),
                 j=jid,
             ).rowcount
             q(  # replays and re-reads cannot append duplicates (unique event_key)

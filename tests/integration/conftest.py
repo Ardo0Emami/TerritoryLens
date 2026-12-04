@@ -107,7 +107,9 @@ class _CrmTransport(httpx.BaseTransport):
 class ImportRig:
     """Worker dependencies wired to a tenant-seeded database and the in-process CRM."""
 
-    def __init__(self, engines: Any, tmp: Any, queue: Any = None) -> None:
+    def __init__(
+        self, engines: Any, tmp: Any, queue: Any = None, seed_providers: bool = True
+    ) -> None:
         self.engines, self.t = (
             engines,
             datetime.now(UTC) + timedelta(hours=1),
@@ -135,15 +137,16 @@ class ImportRig:
             page_limit=10,
         )
         self.warehouse = PostgresWarehouse("unused", engine=engines.worker)
-        with tenant_tx(engines.migrator, "t-north") as c:
-            for p in NORTH_PROVIDERS:
-                c.execute(
-                    text(
-                        "INSERT INTO providers (tenant_id, provider_id, display_name) "
-                        "VALUES ('t-north', :p, 'x')"
-                    ),
-                    {"p": p},
-                )
+        if seed_providers:
+            with tenant_tx(engines.migrator, "t-north") as c:
+                for p in NORTH_PROVIDERS:
+                    c.execute(
+                        text(
+                            "INSERT INTO providers (tenant_id, provider_id, display_name) "
+                            "VALUES ('t-north', :p, 'x')"
+                        ),
+                        {"p": p},
+                    )
 
     def faults(self, rules: list[dict[str, Any]]) -> None:
         self.crm_app.put("/_faults", json={"rules": rules}, headers=CTL).raise_for_status()
@@ -167,3 +170,214 @@ class ImportRig:
 @pytest.fixture
 def rig(engines, tmp_path):
     return ImportRig(engines, tmp_path)
+
+
+@pytest.fixture
+def seeded_rig(make_api, pg, tmp_path):
+    """The import worker wired to the demo-seeded database (not the bare `engines` fixture)."""
+    from types import SimpleNamespace
+
+    worker = make_engine(pg.url("worker", pg.main))
+    yield ImportRig(
+        SimpleNamespace(worker=worker, migrator=make_api().admin), tmp_path, seed_providers=False
+    )
+    worker.dispose()
+
+
+# ---- decisions and outbox delivery (C3): seeded API + in-process CRM + dispatcher deps ----
+
+import threading  # noqa: E402
+
+from tl_worker.outbox import Dispatcher, run_once  # noqa: E402
+
+
+class _TimeoutAfterCommit(_CrmTransport):
+    """The mock's `timeout_after_commit` answers 504 after storing the note; a real client would
+    have given up first, so surface it as the read timeout it stands for."""
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        r = super().handle_request(request)
+        if r.status_code == 504 and b"timeout_after_commit" in r.content:
+            raise httpx.ReadTimeout("injected", request=request)
+        return r
+
+
+class Flow:
+    """Seeded golden data, the API (demo clock), the crm_mock app and dispatcher deps."""
+
+    FRI_10 = "2026-01-09T10:00:00Z"
+    FRI_1005 = "2026-01-09T10:05:00Z"
+
+    def __init__(
+        self,
+        make_api: Any,
+        pg: Any,
+        note_mode: str = "idempotent",
+        retries: int = 0,
+        api_over: dict[str, Any] | None = None,
+    ):
+        self.api = make_api(**(api_over or {}))
+        self.worker = make_engine(pg.url("worker", pg.main))
+        self.t = datetime.now(UTC) + timedelta(hours=1)  # scheduling clock, after DB defaults
+        self.crm_app = TestClient(
+            create_crm(
+                app_env="test",
+                controls=True,
+                control_token="ctl",
+                client_secret="s",
+                note_mode=note_mode,
+            )
+        )
+        tokens: dict[str, str] = {}
+
+        def token(tenant: str, refresh: bool) -> str:
+            if refresh or tenant not in tokens:
+                body = {"client_id": tenant, "client_secret": "s"}
+                tokens[tenant] = self.crm_app.post("/oauth/token", json=body).json()["access_token"]
+            return tokens[tenant]
+
+        self.crm = CrmHttpClient(
+            "http://testserver",
+            token,
+            transport=_TimeoutAfterCommit(self.crm_app),
+            sleep=lambda s: None,
+            idempotent=note_mode == "idempotent",
+            retries=retries,
+        )
+        self.clock = self.api.app.state.clock
+
+    def dispatcher(self) -> Dispatcher:
+        return Dispatcher(self.worker, self.crm, lambda: self.t, self.clock.now, lambda: 1.0)
+
+    def advance(self, seconds: int) -> None:
+        self.t += timedelta(seconds=seconds)
+
+    def set_clock(self, at: str, sync: bool = False) -> None:
+        r = self.api.post(None, "/_demo/clock", json={"now": at, "sync": sync})
+        assert r.status_code == 200, r.text
+
+    def faults(self, rules: list[dict[str, Any]]) -> None:
+        self.crm_app.put("/_faults", json={"rules": rules}, headers=CTL).raise_for_status()
+
+    def remote_notes(self, tenant: str = "t-north") -> dict[str, Any]:
+        r = self.crm_app.get("/_fixtures/state", headers=CTL).json()
+        return r["notes"].get(tenant, {})
+
+    def preview(self, provider: int = 1042) -> dict[str, Any]:
+        return self.api.preview("rep-north", provider, "north-1").json()
+
+    def ref(self) -> str:
+        return self.api.snapshot_ref("rep-north", "north-1")
+
+    def decide(self, key: str, preview: dict[str, Any] | None, **over: Any) -> Any:
+        body = {
+            "action": "prioritize",
+            "provider_id": 1042,
+            "territory_id": "north-1",
+            "snapshot_ref": over.pop("snapshot_ref", None) or self.ref(),
+            "preview_ref": preview["preview_ref"] if preview else None,
+            **over,
+        }
+        body = {k: v for k, v in body.items() if v is not None}
+        return self.api.post(
+            "rep-north", "/v1/decisions", json=body, headers={"Idempotency-Key": key}
+        )
+
+    def friday_decision(self, key: str = "friday-key-0001") -> dict[str, Any]:
+        """Fri 10:00 sync, 10:05 preview, prioritize 1042 (v4 timeline). Returns the 201 body."""
+        self.set_clock(self.FRI_10, sync=True)
+        self.set_clock(self.FRI_1005)
+        r = self.decide(key, self.preview())
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    def sql(self, sql: str, tenant: str = "t-north", **p: Any) -> list[Any]:
+        return self.api.sql(tenant, sql, **p) or []
+
+    def one(self, sql: str, **p: Any) -> Any:
+        return self.sql(sql, **p)[0][0]
+
+    def audits(self, *actions: str) -> int:
+        """Audit entries of this test's decisions and outbox rows (audit_log has no FK to
+        tenants, so rows from earlier tests survive the reseed)."""
+        return self.one(
+            "SELECT count(*) FROM audit_log WHERE action = ANY(:a) AND subject_id IN "
+            "(SELECT outbox_id::text FROM outbox UNION SELECT decision_id::text FROM decisions)",
+            a=list(actions),
+        )
+
+    def counts(self) -> tuple[int, int, int]:
+        """decisions, decision audit entries, crm_note outbox rows."""
+        return (
+            self.one("SELECT count(*) FROM decisions"),
+            self.audits("decision.prioritize", "decision.defer"),
+            self.one("SELECT count(*) FROM outbox WHERE operation_type = 'crm_note'"),
+        )
+
+    def drain(self, workers: int = 2) -> list[str]:
+        """One dispatch round on `workers` concurrent dispatchers; returns resulting states."""
+        out: list[str] = []
+        lock = threading.Lock()
+
+        def go() -> None:
+            r = run_once(self.dispatcher())
+            with lock:
+                out.extend(r)
+
+        ts = [threading.Thread(target=go) for _ in range(workers)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        return out
+
+    def close(self) -> None:
+        self.worker.dispose()
+
+    def publish_v5(self, engine: Any = None) -> None:
+        """Test helper: publish policy v5 (72 h cooldown); the pointer moves last, in `engine`."""
+        rules = '{"schema_version": 1, "cooldown_hours": 72, "freshness_max_age_minutes": 1440}'
+        self.sql(
+            "INSERT INTO policy_versions (tenant_id, brand_id, policy_version, rules, checksum, "
+            "published_at) VALUES ('t-north', 'br-north', 'v5', CAST(:r AS jsonb), 'sha256:v5', "
+            "now())",
+            r=rules,
+        )
+        with tenant_tx(engine or self.api.admin, "t-north") as c:
+            c.execute(
+                text(
+                    "UPDATE policy_pointer SET policy_version = 'v5', "
+                    "pointer_version = pointer_version + 1 WHERE brand_id = 'br-north'"
+                )
+            )
+
+    def ready(self) -> dict[str, Any]:
+        """Fri 10:00 sync, then a live preview of 1042 at 10:05."""
+        self.set_clock(self.FRI_10, sync=True)
+        self.set_clock(self.FRI_1005)
+        return self.preview()
+
+
+@pytest.fixture
+def make_flow(make_api, pg):
+    made: list[Flow] = []
+
+    def build(**kw: Any) -> Flow:
+        made.append(Flow(make_api, pg, **kw))
+        return made[-1]
+
+    yield build
+    for f in made:
+        f.close()
+
+
+@pytest.fixture
+def flow(make_flow) -> Flow:
+    return make_flow()
+
+
+@pytest.fixture
+def hooks():
+    """Commit-transaction pause/fault points (tl_api.testing); cleared after the test."""
+    from tl_api import testing
+
+    yield testing.HOOKS
+    testing.HOOKS.clear()

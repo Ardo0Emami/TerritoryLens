@@ -88,7 +88,7 @@ sequenceDiagram
 
 | # | Check | Failure |
 | --- | --- | --- |
-| 1 | Membership active, role `rep` or `operator`, brand and territory still in scope | 403 `forbidden` |
+| 1 | Membership active, role `rep` (doc 04: preview and commit are rep routes), territory still in scope | 403 `forbidden` for the role, 404 `not_found` for scope (doc 04 privacy rule) |
 | 2 | `preview.tenant_id/actor_id` match the caller; preview row exists; not consumed by a different key | 404 `not_found` / 400 `preview_invalid` / 409 `preview_consumed` |
 | 3 | `policy_pointer.policy_version == preview.policy_version` | 409 `dependency_changed`, `changed: ["policy_version"]` |
 | 4 | Active `model_version` (from `feature_flags`/snapshot) equals `preview.model_version` | 409 `dependency_changed`, `changed: ["model_version"]` |
@@ -97,11 +97,11 @@ sequenceDiagram
 | 7 | `now() < valid_until` (section 4) | 409 `preview_expired` |
 | 8 | Preview outcome was `eligible` | 409 `preview_not_eligible` |
 
-`now()` is the transaction timestamp from `clock_timestamp()` read once at step 1; the same value is stored as `decisions.recorded_at`. The 409 body is the doc 04 envelope; `details.changed` names what moved so the UI can offer an actionable refresh by re-running the preview (doc 05). Any exception rolls back everything; no decision without outbox and no outbox without decision can exist (also enforced by a deferred constraint trigger asserting that every `prioritize` decision has exactly one `crm_note` outbox row).
+`now()` is read once at step 1 from the application clock (`SystemClock` in production, the demo clock in demo/test, so the golden timeline can be replayed) and stored as `decisions.recorded_at`; DB-clock reads would make every January 2026 preview expired in the demo. The preview row is then locked `FOR UPDATE` last, after the three locks above (only commits take it, always after their advisory lock, so no cycle). `details.changed` lists every dependency that moved (checks 3 to 6), not only the first. The 409 body is the doc 04 envelope; `details.changed` names what moved so the UI can offer an actionable refresh by re-running the preview (doc 05). Any exception rolls back everything; no decision without outbox and no outbox without decision can exist (also enforced by a deferred constraint trigger asserting that every `prioritize` decision has exactly one `crm_note` outbox row).
 
 ## 3. Defer flow
 
-`defer` uses the same endpoint, reauthorization, idempotency lock and digest rules. Differences: no `preview_id` is required; steps 3 to 8 are skipped because deferring is always safe (it only records intent not to act); the decision stores the *current* `policy_version`, `model_version`, `state_version` read under the same share locks so the record is still a durable replay reference; the transaction writes `decisions` + `audit_log` and **no outbox row** (no CRM note is sent for a defer). The response has `delivery_status=null`.
+`defer` uses the same endpoint, reauthorization, idempotency lock and digest rules. Differences: no `preview_id` is required; steps 3 to 8 are skipped because deferring is always safe (it only records intent not to act); the decision stores the *current* `policy_version`, `model_version`, `state_version` read under the same share locks so the record is still a durable replay reference; the transaction writes `decisions` + `audit_log` and **no outbox row** (no CRM note is sent for a defer). The response has `delivery.state = deferred` and no outbox id (doc 04 section 7.5 wins over an earlier `delivery_status=null`).
 
 ## 4. Validity limit
 
@@ -123,7 +123,7 @@ valid_until = min(preview.expires_at,            -- preview TTL, 120 s (PREVIEW_
 
 ## 6. Outbox leasing
 
-The dispatcher (`tl_worker`, `tl_worker.outbox`) runs N concurrent loops. Claim:
+The dispatcher (`tl_worker.outbox`, started by `python -m tl_worker dispatcher`) runs N concurrent loops; it claims per tenant (RLS) and only `crm_note` rows (`warehouse_upsert` stays with `tl_worker.delivery`). Claim:
 
 ```sql
 WITH c AS (
@@ -150,13 +150,13 @@ UPDATE outbox SET state = $new, remote_receipt = $r, error_class = $e,
 WHERE tenant_id = $t AND outbox_id = $id AND lease_token = $token;   -- rowcount 0 => superseded
 ```
 
-If rowcount is 0 the worker discards its result, writes nothing to `delivery_attempts`, and logs `lease_superseded`. `delivery_attempts` insert happens in the same transaction as a successful fenced update. A lease that expired and was re-claimed has a new token, so the old worker's late receipt cannot land. The CRM is safe against the duplicate call because the external reference is the decision ID (doc 07).
+If rowcount is 0 the worker discards its result, writes nothing to `delivery_attempts`, and logs `lease_superseded`. `delivery_attempts` insert (`attempt_no` = highest existing + 1, so an operator retry that resets `attempts` never collides) happens in the same transaction as a successful fenced update. Leases are not extended during a call; the fence covers a call that outlives its lease. A lease that expired and was re-claimed has a new token, so the old worker's late receipt cannot land. The CRM is safe against the duplicate call because the external reference is the decision ID (doc 07).
 
 **Retry and backoff.** Transient failure (timeout before response is *not* transient for non-idempotent adapters, see doc 07): `state` stays `pending`, `next_attempt_at = now() + min(900 s, 5 s × 2^(attempts-1)) × U(0.5, 1.0)`, or the server `Retry-After` when larger (capped at 900 s). `attempts >= 8` or a permanent 4xx moves to `failed` with `error_class` in `{permanent_4xx, attempts_exhausted, auth_failed}`. `failed` is replayable by an operator (`POST /v1/outbox/{id}/retry` resets to `pending`, `attempts=0`, audit entry).
 
 ## 7. Pre-dispatch recheck and `deferred`
 
-After claiming a `crm_note` item and before any network call, the worker opens a short read transaction (same lock order, `FOR SHARE`) and re-evaluates through `tl_decision` using the *current* `policy_pointer` version, `provider_state` and feed freshness at `now()`. If the provider is now `blocked`, `needs_review` or the feed is stale or incomplete, the worker performs the fenced update `state='deferred'`, `error_class='blocked_before_dispatch'`, writes an `audit_log` entry, and makes no external call. The historical decision row is untouched. `deferred` is terminal for the item; the operator sees the reason and can make a new decision after a fresh preview. If the state changes *during* the external call, the note is still delivered: it is informational and carries the historical identifiers (section 9), so the CRM reader is never misled about when and under which versions the decision was made. `warehouse_upsert` items skip this recheck.
+After claiming a `crm_note` item and before any network call, the worker opens a short read transaction (plain reads: `tl_worker` holds no UPDATE privilege on `policy_pointer` or `provider_state`, and a read needs no lock) and re-evaluates through `tl_decision` using the *current* `policy_pointer` version, `provider_state` and feed freshness at `now()`. If the provider is now `blocked`, `needs_review` or the feed is stale or incomplete, the worker performs the fenced update `state='deferred'`, `error_class='blocked_before_dispatch'`, writes an `audit_log` entry, and makes no external call. The historical decision row is untouched. `deferred` is terminal for the item; the operator sees the reason and can make a new decision after a fresh preview. If the state changes *during* the external call, the note is still delivered: it is informational and carries the historical identifiers (section 9), so the CRM reader is never misled about when and under which versions the decision was made. `warehouse_upsert` items skip this recheck.
 
 ## 8. Delivery state machine
 
@@ -198,7 +198,7 @@ All values come from the stored `decisions` row, never from current state, so a 
 
 ## 10. Race testing
 
-Races are forced deterministically, not by sleeping. `tl_api.testing.commit_hooks` (compiled in only when `APP_ENV=test`) exposes named pause points (`after_locks`, `before_insert`) released by a test-controlled barrier. Tests live in `tests/integration/test_commit_concurrency.py`, `test_commit_atomicity.py`, `test_commit_races.py`, `test_decision_replay.py`, `test_outbox_withhold.py` and `test_lease_supersede.py` against real PostgreSQL 17 with two or more connections as `tl_app`.
+Races are forced deterministically, not by sleeping. `tl_api.testing` (`HOOKS`, `fire`; a no-op unless `APP_ENV=test`) exposes named pause points (`after_locks`, `before_insert`, `after_insert`) released by a test-controlled barrier. Tests live in `tests/integration/test_commit_concurrency.py`, `test_commit_atomicity.py`, `test_commit_races.py`, `test_decision_replay.py`, `test_outbox_withhold.py` and `test_lease_supersede.py` (and `test_crm_faults.py`, `test_crm_two_workers.py`, `test_crm_reconcile.py` for doc 07) against real PostgreSQL 17 with two or more connections as `tl_app`.
 
 | Race | Method | Assertion |
 | --- | --- | --- |
@@ -208,9 +208,9 @@ Races are forced deterministically, not by sleeping. `tl_api.testing.commit_hook
 | State update vs commit | Same, with import apply txn taking `provider_state FOR UPDATE` | Same two outcomes with `dependency_changed` (`provider_state`) |
 | Transaction failure | Inject error at `before_insert` and at constraint trigger | zero rows in decisions, audit_log, outbox |
 | Lease supersession | Worker A claims, lease forced to expire, worker B claims, A finalizes late | A's update rowcount 0, no receipt from A, B's receipt stored once |
-| Pre-dispatch block | Commit, publish v5 or apply blocking state, run dispatcher | state `deferred`, mock CRM saw zero notes, decision row unchanged |
+| Pre-dispatch block | Commit, apply a blocking state (a restriction; v5 does not block at Fri 10:05 because its cooldown ends Fri 10:00), run dispatcher | state `deferred`, mock CRM saw zero notes, decision row unchanged |
 
-A lock-order lint test greps SQL in `tl_api` and `tl_worker` for `FOR UPDATE/SHARE` statements and fails if an acquisition sequence contradicts section 2.
+A lock-order lint test greps SQL in `tl_api` and `tl_worker` for `FOR UPDATE/SHARE` statements and fails if an acquisition sequence contradicts section 2 (`UNRUN`: not written; the race tests prove both orderings).
 
 ## Failure modes
 
