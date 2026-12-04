@@ -20,7 +20,7 @@ Copy-Item .env.example .env      # Linux/macOS: cp .env.example .env
 tl demo
 ```
 
-Builds the images (first run: several minutes), starts `postgres`, `migrate`, `api` and `web`, waits for `/readyz`, seeds the golden dataset and prints:
+Builds the images (first run: several minutes), starts `postgres`, `migrate`, `api` and `web` (`crm_mock` starts with `docker compose up`; the demo script does not need it until C2), waits for `/readyz`, seeds the golden dataset and prints:
 
 ```
 TerritoryLens demo: http://127.0.0.1:8080
@@ -39,6 +39,21 @@ curl -s -H 'X-Demo-Principal: rep-north' 'localhost:8080/v1/territories/north-1/
 ```
 
 `"sync": true` simulates a connector sync at that time (records a validated feed checkpoint; the real connector arrives in C2). Without it the checkpoint stays at Monday and later cuts are `FEED_STALE`, which is the stale case. `X-Eval-Time: <iso>` on a request evaluates that single request at another time. The `/_demo/*` routes, `X-Eval-Time` and `sync` exist only when `APP_ENV` is `demo` or `test` and `DEMO_CONTROLS=true`.
+
+### The CRM mock
+
+`crm_mock` (port 8081) is on the internal Compose network only, not published. `api` and the future worker reach it as `CRM_BASE_URL=http://crm_mock:8081`. Start it with `docker compose -f infra/compose/compose.yaml up -d crm_mock`. It serves the golden events per tenant (`client_id` = tenant id) and idempotent notes. Its `/_fixtures` and `/_faults` controls exist only when `APP_ENV` is `demo`/`test` and `CRM_MOCK_CONTROLS=true`, and need `X-Control-Token`. Script a fault from the toolbox (the dev token and secret are in `.env.example`):
+
+```sh
+docker compose -f infra/compose/compose.yaml run --rm toolbox sh -c '
+  H="X-Control-Token: dev-crm-control-token"
+  curl -s -XPUT http://crm_mock:8081/_faults -H "$H" -H "content-type: application/json"     -d "{\"rules\":[{\"match\":{\"method\":\"PUT\",\"path\":\"/v1/notes/*\",\"nth\":[1]},\"action\":{\"type\":\"status\",\"status\":429,\"headers\":{\"Retry-After\":\"2\"}}}]}"
+  curl -s http://crm_mock:8081/_fixtures/state -H "$H"      # notes, events, call counts
+  curl -s -XDELETE http://crm_mock:8081/_faults -H "$H"     # clear the script
+  curl -s -XPOST http://crm_mock:8081/_fixtures/reset -H "$H"'
+```
+
+Actions: `status`, `expire_auth`, `delay`, `repeat_events`, `reorder_events`, `timeout_after_commit` (doc 07 section 2).
 
 ## 3. Replay the golden timeline
 
@@ -94,4 +109,4 @@ Environment only: no code change, no rebuild, same image. Copy `.env.production.
 
 ## Not yet available
 
-Decisions and policy screens (C3, D1), localstack, worker, crm_mock and observability services (C and D gates), and the kind smoke test.
+Decisions and policy screens (C3, D1), localstack, worker and observability services (C and D gates), and the kind smoke test.

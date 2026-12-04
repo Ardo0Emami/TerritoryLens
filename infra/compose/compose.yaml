@@ -72,11 +72,30 @@ services:
       DEMO_AUTH: enabled
       DEMO_CONTROLS: "true"
       CURSOR_HMAC_KEYS: ${CURSOR_HMAC_KEYS:-k1:dev-only-not-a-secret}
+      CRM_BASE_URL: http://crm_mock:8081
     depends_on:
       postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+
+  # Internal network only (expose, not ports); script faults from the toolbox, see docs/RUNNING.md.
+  crm_mock:
+    image: tl-toolbox
+    working_dir: /work
+    command: ["uv", "run", "uvicorn", "tl_crm_mock.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8081"]
+    expose:
+      - "8081"
+    volumes:
+      - ../..:/work
+      - uvcache:/root/.cache/uv
+    environment:
+      UV_PROJECT_ENVIRONMENT: /opt/venv
+      UV_LINK_MODE: copy
+      APP_ENV: demo
+      CRM_MOCK_CONTROLS: "true"
+      CRM_MOCK_CONTROL_TOKEN: ${CRM_MOCK_CONTROL_TOKEN:-dev-crm-control-token}
+      CRM_MOCK_CLIENT_SECRET: ${CRM_MOCK_CLIENT_SECRET:-dev-crm-client-secret}
 
   web:
     image: tl-web

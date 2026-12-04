@@ -14,8 +14,8 @@ Base path `/v1`; JSON; all timestamps UTC `Z`. Page size default 100, max 200 (l
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /oauth/token` | Client credentials grant; returns `{access_token, expires_in}`. Tokens are bound to one tenant and expire (default 300 s). |
-| `GET /v1/events?cursor=&limit=&cut=` | Authenticated event read. Returns `{events[], next_cursor, cut, has_more}`. |
+| `POST /oauth/token` | Client credentials grant (JSON body `{client_id: <tenant_id>, client_secret}`); returns `{access_token, expires_in}`. Tokens are bound to one tenant and expire (default 300 s). |
+| `GET /v1/events?cursor=&limit=&cut=` (`cut` is an integer `known_seq`, honored on the first page only) | Authenticated event read. Returns `{events[], next_cursor, cut, has_more}`. |
 | `PUT /v1/notes/{external_ref}` | Idempotent note upsert. Returns `{receipt_id, external_ref, created, updated_at}`; `201` on create, `200` on repeat with identical body, `409` if the body differs from the stored one for that ref. |
 | `GET /v1/notes/{external_ref}` | Read back a note (used by reconciliation). `404` if absent. |
 | `POST /v1/notes` | **No-idempotency variant** (see section 7). Creates a new note every call; no external ref honored. Mounted only when `crm_mock` runs with `NOTE_MODE=non_idempotent`. |
@@ -30,7 +30,7 @@ Event shape (every field untrusted):
 
 **Cursor.** Opaque, base64url of `{tenant_id, last_known_seq, cut_seq}` plus HMAC-SHA256 under a server key. Presented with a token of a different tenant, or tampered, returns `400 invalid_cursor`. The client never parses it. **Fixed cut.** The first page (no cursor) returns `cut`, the highest `known_seq` at that instant; subsequent pages are served only up to `cut`, so events arriving mid-import belong to the next cut.
 
-**Test-only controls.** `/_fixtures` and `/_faults` routers are mounted only when `APP_ENV in {demo, test}`; otherwise they are not registered (404) and a startup assertion fails the process if `APP_ENV=production` and `TL_CRM_MOCK_CONTROLS=1`. They require a separate `X-Control-Token`.
+**Test-only controls.** `/_fixtures` and `/_faults` routers are mounted only when `APP_ENV in {demo, test}` and `CRM_MOCK_CONTROLS` is true; otherwise they are not registered (404) and startup fails if `APP_ENV=production` and `CRM_MOCK_CONTROLS` is true. They require a separate `X-Control-Token` (`CRM_MOCK_CONTROL_TOKEN`).
 
 | Endpoint | Purpose |
 | --- | --- |
@@ -64,7 +64,7 @@ Event shape (every field untrusted):
 }
 ```
 
-`nth` counts matching calls per script (1-based) and is deterministic; `match` supports `*` globs and optional `tenant_id`. Actions: `status` (any 4xx/5xx with headers), `expire_auth` (401 and invalidate the current token), `delay` (sleep then answer normally), `repeat_events` (duplicate events within and across pages), `reorder_events` (reverse revision order in a page), `timeout_after_commit` (apply the write, store the note, then hold the connection past the client read timeout without responding). Scripts are persisted in the mock's own state and replay identically after `/_fixtures/reset`.
+`nth` counts matching calls per script (1-based) and is deterministic; `match` supports `*` globs and optional `tenant_id`. Actions: `status` (any 4xx/5xx with headers), `expire_auth` (401 and invalidate the current token), `delay` (sleep then answer normally), `repeat_events` (duplicate each event in the page `count` times; across pages is not implemented), `reorder_events` (reverse revision order in a page), `timeout_after_commit` (apply the write, store the note, then hold for `hold_ms` and answer 504, by which time the client has timed out). Scripts and `nth` counters are in-process and are cleared by `/_fixtures/reset`; `PUT /_faults` restarts the counters.
 
 ## 3. Import job flow
 

@@ -48,6 +48,11 @@ A: closed | B: closed at review (AC-02/04/05 PASS; AC-06 API+web parts PASS, com
 - `/_demo/clock` accepts `sync: true` (simulated connector sync; C2 replaces it). Fixed `tl.ps1` single-target invocation (a lone target was splatted per character).
 - Not added: localstack, worker, crm_mock, otel, jaeger, prometheus, demo-seed job (no consumer yet; seeding is `/_demo/seed|reset`). `make demo*` targets call the host scripts, so run them on a host with make; the `tl` wrappers are the supported path.
 
+## C1 notes
+- `services/crm_mock`: FastAPI app `tl_crm_mock.app.create_app` per doc 07 sections 1-2 (token auth, signed cursors with a fixed cut, idempotent notes, `/_fixtures`, `/_faults`, optional `NOTE_MODE=non_idempotent` POST). 19 behavioural tests incl. 2 contract tests with the real `CrmHttpClient`; run `powershell -File scripts/tl.ps1 verify-unit`. Compose service `crm_mock` is internal only; `CRM_BASE_URL` set on `api`.
+- Not built: `repeat_events` across pages, `find_note` search for the non-idempotent variant, cursor TTL. State is in-process (one process only); the golden fixture is read with pyyaml from the dev group (toolbox venv only).
+- Doc 07 adjusted (token body, `cut`, controls env names, repeat/timeout/reset semantics); names in doc 00.
+
 ## Gate B review
 - Fresh clone followed from docs/RUNNING.md: demo, replay, reset, stop, all targets OK. Fixed: toolbox Node 22.11.0 -> 22.12.0 (rolldown needs >=22.12; a fresh `web-check` failed), a test that broke when `.env` was copied (production gating test now clears DEMO_*/SCORER_FAULT), `rank_rows` accepts generators.
 
