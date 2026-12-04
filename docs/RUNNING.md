@@ -38,7 +38,7 @@ curl -s -H 'X-Demo-Principal: rep-north' localhost:8080/v1/me
 curl -s -H 'X-Demo-Principal: rep-north' 'localhost:8080/v1/territories/north-1/recommendations?limit=5'
 ```
 
-`"sync": true` simulates a connector sync at that time (records a validated feed checkpoint; the real connector arrives in C2). Without it the checkpoint stays at Monday and later cuts are `FEED_STALE`, which is the stale case. `X-Eval-Time: <iso>` on a request evaluates that single request at another time. The `/_demo/*` routes, `X-Eval-Time` and `sync` exist only when `APP_ENV` is `demo` or `test` and `DEMO_CONTROLS=true`.
+`"sync": true` simulates a connector sync at that time (records a validated feed checkpoint; the import worker below does it for real). Without it the checkpoint stays at Monday and later cuts are `FEED_STALE`, which is the stale case. `X-Eval-Time: <iso>` on a request evaluates that single request at another time. The `/_demo/*` routes, `X-Eval-Time` and `sync` exist only when `APP_ENV` is `demo` or `test` and `DEMO_CONTROLS=true`.
 
 ### The CRM mock
 
@@ -54,6 +54,32 @@ docker compose -f infra/compose/compose.yaml run --rm toolbox sh -c '
 ```
 
 Actions: `status`, `expire_auth`, `delay`, `repeat_events`, `reorder_events`, `timeout_after_commit` (doc 07 section 2).
+
+### The import worker and LocalStack (C2)
+
+`localstack` (Docker Hub `localstack/localstack:3.8.1`, SQS and S3 only, internal network) and the one-shot `localstack_init` (`python -m tl_worker provision`: DLQ `tl-import-dlq`, queue `tl-import` with a 300 s visibility timeout and a redrive policy of 5 receives, bucket `tl-artifacts`, all through boto3) are part of the stack, and so is `worker` (`python -m tl_worker import-worker`, `QUEUE_MODE=sqs`, `OBJECT_STORE_MODE=s3`, `AWS_ENDPOINT_URL=http://localstack:4566`, `CRM_BASE_URL=http://crm_mock:8081`, `APP_ENV=demo`). Start them with `docker compose -f infra/compose/compose.yaml up -d worker`. Production uses the same code with `AWS_ENDPOINT_URL` unset, `CRM_BASE_URL` set to the real CRM and its credentials in `CRM_CLIENT_SECRET` (OAuth client credentials, `client_id` = tenant id).
+
+Trigger an import for a tenant (the job ID is `imp_<tenant>_crm_events_<cut>`; enqueueing the same cut again is a no-op):
+
+```
+docker compose -f infra/compose/compose.yaml run --rm worker uv run python -m tl_worker enqueue-import --tenant t-north
+docker compose -f infra/compose/compose.yaml logs -f worker      # job progress, warehouse delivery
+```
+
+The worker pages the CRM under a fixed cut, stages pages under `staging/tenant=<id>/job=<id>/`, applies everything in one transaction, then advances `feed_checkpoints` (`crm_events`) and delivers `warehouse_upsert` rows (`warehouse_delivery` checkpoint). Status: `import_jobs`, `quarantined_records` (reason codes), `audit_log` (`import.revision_conflict`). Note the demo seed writes `event_revisions` with its own payload digests, so importing the golden events over a seeded database reports `REVISION_CONFLICT` for every event and leaves the feed `incomplete`; run `tl demo-reset` afterwards, or import into an unseeded database.
+
+**DLQ redrive.** A message that is received 5 times without being acknowledged moves to `tl-import-dlq`. Inspect `import_jobs.error_class` for the job, fix the cause (credentials, CRM outage, code), then move the messages back, keeping their job IDs:
+
+```
+docker compose -f infra/compose/compose.yaml run --rm worker sh -c 'python - <<EOF
+import boto3
+sqs = boto3.client("sqs")
+dlq = sqs.get_queue_attributes(QueueUrl="http://localstack:4566/000000000000/tl-import-dlq", AttributeNames=["QueueArn"])["Attributes"]["QueueArn"]
+print(sqs.start_message_move_task(SourceArn=dlq))
+EOF'
+```
+
+(On AWS the same call works without an endpoint; LocalStack 3.8 may not implement `StartMessageMoveTask`, then receive from the DLQ and `send_message` the same body to `tl-import`.) Never build new job IDs for a redrive. `tl smoke-import` is the Compose-level check: it needs LocalStack and `crm_mock`, runs the real worker process against its own throwaway database and queues, enqueues an import for `t-south` and expects the checkpoint at the vendor cut (6) and six warehouse rows; it does not touch the demo data.
 
 ## 3. Replay the golden timeline
 
@@ -87,6 +113,7 @@ tl lint typecheck verify-unit verify-int web-check
 tl verify-e2e
 tl verify          # all of the above
 tl ac05-perf       # AC-05: 10,000 providers, writes evidence/ac05/ac05-perf.json
+tl smoke-import    # C2: enqueue-import against LocalStack + crm_mock + a worker process
 ```
 
 - `verify-unit`: decision core, adapters, contracts. `verify-int`: PostgreSQL integration tests (RLS, API, golden cuts, demo clock sync); each session creates and drops a throwaway `tl_test_*` database as `tl_app` / `tl_worker`.
@@ -94,6 +121,18 @@ tl ac05-perf       # AC-05: 10,000 providers, writes evidence/ac05/ac05-perf.jso
 - `verify-e2e`: runs on the host. It rebuilds `web`, resets the demo data, adds 60 providers (`tests/e2e/bulk_seed.py`), then runs the Playwright specs (the perf spec is skipped here) in the `playwright` service (image built from `infra/docker/playwright.Dockerfile` on Docker Hub's `node:22-bookworm`; no Microsoft registry needed). It resets the demo data, so do not run it while you depend on it. First run builds the image (about 7 minutes); reports are in `web/test-results/`. `ac05-perf` does the same with 10,000 providers, runs only `ac05-perf.spec.ts`, resets the demo data again afterwards and rewrites the small committed evidence file.
 
 `scripts/tl.sh openapi` rewrites `services/api/openapi.json` (a test fails when it drifts). `tl migrate` runs Alembic on the Compose postgres (forward-only, safe to re-run).
+
+## 5b. Analytics pipeline (C4)
+
+The demo seed already builds the Monday snapshot through it: seed events go to `warehouse.events`, are exported as Parquet under `tenant=<id>/run=<run_id>/` of the object store (`OBJECT_STORE_ROOT`, default `/tmp/tl-object-store` inside the container), validated against the `m1` manifest, aggregated by DuckDB and independently by DataFusion, compared, staged and published (pointer generation 1). Run it by hand against the Compose database (needs `.env`, section 1, and a seeded or migrated database):
+
+```
+docker compose -f infra/compose/compose.yaml run --rm -e OBJECT_STORE_ROOT=/work/evidence/object-store toolbox   uv run python -m tl_pipelines run --tenant t-north --brand br-north   --as-of 2026-01-05T12:00:00Z --known-through 2026-01-05T12:00:00Z          # add --publish to go live
+... python -m tl_pipelines publish  --tenant t-north --brand br-north --run-id <run_id>
+... python -m tl_pipelines rollback --tenant t-north --brand br-north --territory north-1       --target-snapshot <snapshot_id> --expected-generation <current> --reason "why"
+```
+
+`run` stops at a validated staged snapshot unless `--publish`; evidence (EXPLAIN plans, row counts, `parity_report.json`) lands under `<run prefix>/_evidence/`. A parity mismatch or stale release exits non-zero, writes an `audit_log` row and leaves the pointer alone. It uses `WORKER_DATABASE_URL`, `WAREHOUSE_MODE` and `OBJECT_STORE_MODE` only: `WAREHOUSE_MODE=snowflake` unloads with `COPY INTO @$SNOWFLAKE_STAGE/tenant=<id>/run=<run_id>/events/` (stage created with a storage integration; `SNOWFLAKE_STORAGE_INTEGRATION`), `OBJECT_STORE_MODE=s3` reads the same prefix from the artifact bucket (both `UNRUN` live). Tests: `tl verify-pipeline` (also part of `verify-unit` / `verify-int`).
 
 ## 6. Troubleshooting
 

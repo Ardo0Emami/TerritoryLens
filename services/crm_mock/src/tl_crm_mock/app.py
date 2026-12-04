@@ -131,6 +131,10 @@ def create_app(
             pass
         raise HTTPException(400, "invalid_cursor")
 
+    @app.get("/healthz")
+    async def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
     @app.post("/oauth/token")
     async def token(body: dict[str, str]) -> dict[str, Any]:
         tenant = body.get("client_id", "")

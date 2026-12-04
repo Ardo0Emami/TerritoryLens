@@ -1,5 +1,5 @@
 # Runs inside the toolbox (scripts/tl.ps1 | scripts/tl.sh).
-.PHONY: openapi migrate lint typecheck verify-unit verify-int verify-e2e ac05-perf verify demo demo-stop demo-reset demo-replay web-gen web-check
+.PHONY: openapi migrate lint typecheck verify-unit verify-int verify-pipeline verify-e2e ac05-perf verify demo demo-stop demo-reset demo-replay web-gen web-check smoke-import
 
 migrate:
 	uv run alembic -c packages/platform/alembic.ini upgrade head
@@ -20,6 +20,10 @@ verify-unit:
 verify-int:
 	uv run pytest -m integration
 
+# analytics pipeline: manifest, two engines, parity, publication, Snowflake export contract
+verify-pipeline:
+	uv run pytest tests/pipelines
+
 web-gen:
 	cd web && pnpm install --frozen-lockfile && pnpm gen:api
 
@@ -37,6 +41,10 @@ ac05-perf:
 	sh scripts/e2e.sh perf
 
 verify: lint typecheck verify-unit verify-int web-check verify-e2e
+
+# Host-side: LocalStack + crm_mock + a real worker process; throwaway database
+smoke-import:
+	sh scripts/smoke_import.sh
 
 # Host-side (drive compose); same scripts as scripts/tl.*
 demo demo-stop demo-reset demo-replay:

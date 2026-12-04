@@ -2,6 +2,7 @@
 # Run make targets inside the toolbox container: scripts/tl.sh verify-unit
 # Browser tests (verify-e2e, and the last step of verify) run on the host via scripts/e2e.sh.
 cd "$(dirname "$0")/.." || exit 1
+case "$1" in smoke-import) exec sh scripts/smoke_import.sh ;; esac
 case "$1" in demo|demo-stop|demo-reset|demo-replay) exec sh scripts/demo.sh "$1" ;; esac
 e2e=0; perf=0; targets=""
 for a in "$@"; do

@@ -68,7 +68,7 @@ Event shape (every field untrusted):
 
 ## 3. Import job flow
 
-Job ID is stable: `imp_<tenant_id>_<feed>_<cut>`; a scheduler enqueue for the same cut yields the same ID. The SQS message is `{job_id, tenant_id, feed}`. The queue is a standard queue (at-least-once, unordered), so the worker treats every delivery as possibly duplicate or stale.
+Job ID is stable: `imp_<tenant_id>_<feed>_<cut>`; a scheduler enqueue for the same cut yields the same ID. The SQS message is `{job_id, tenant_id, feed, cut}`: `enqueue-import` reads the vendor's current cut (one `limit=1` page) to build the ID, and the worker pins every page to that `cut`. The queue is a standard queue (at-least-once, unordered), so the worker treats every delivery as possibly duplicate or stale.
 
 | Parameter | Value |
 | --- | --- |
@@ -77,7 +77,7 @@ Job ID is stable: `imp_<tenant_id>_<feed>_<cut>`; a scheduler enqueue for the sa
 | Page timeout | connect 3 s, read 10 s (section 6) |
 | Job wall-clock cap | 15 min; exceeding it fails the attempt (message becomes visible again) |
 
-`import_jobs(tenant_id, job_id, state, cut, attempts, error_class, started_at, finished_at)` is the durable status. Claim: `INSERT ... ON CONFLICT DO NOTHING`, then `UPDATE import_jobs SET state='running' WHERE state IN ('queued','failed') ...`; a delivery that finds `complete` deletes the message and exits; one that finds `running` with a fresh heartbeat returns without deleting (visibility timeout will retry it).
+`import_jobs(tenant_id, job_id, state, cut, attempts, error_class, started_at, finished_at)` is the durable status. A crashed run is reclaimed once its `heartbeat_at` is older than the visibility timeout (the heartbeat is written after each page). Claim: `INSERT ... ON CONFLICT DO NOTHING`, then `UPDATE import_jobs SET state='running' WHERE state IN ('queued','failed') ...`; a delivery that finds `complete` deletes the message and exits; one that finds `running` with a fresh heartbeat returns without deleting (visibility timeout will retry it).
 
 ```mermaid
 sequenceDiagram
@@ -111,20 +111,23 @@ sequenceDiagram
     W->>Q: DeleteMessage
 ```
 
+Each attempt re-reads the whole cut from the first page (the cursor is opaque, so nothing resumes from a checkpoint cursor); duplicates are no-ops. Staged page objects are evidence, named with a content hash so a retry never overwrites. A checkpoint is written only if the job's cut is not older than the stored one.
+
 If anything fails before COMMIT the transaction rolls back, `feed_checkpoints` is unchanged, the job goes `failed` (or stays `running` until visibility lapses) and the message is retried against the same cut ID. A crash between COMMIT and DeleteMessage causes a redelivery that finds `complete` and exits. The staged input is idempotent to rewrite. An interrupted partial import therefore never moves the successful feed cut.
 
 ## 4. Duplicates, out-of-order, quarantine
 
 - `event_revisions` PK is `(tenant_id, source_event_id, source_revision)` with a `payload_digest`. Same key and same digest: no-op (idempotent). Same key and different digest: the incoming record goes to `quarantined_records` with `reason='REVISION_CONFLICT'` (both digests stored) and the stored row is kept.
+- `payload_digest` is the sha256 of the canonical JSON of `provider_id, kind, schema_version, occurred_at, known_at, tombstone, payload`; `known_at` is the vendor's value (needed for golden cuts), `known_seq` is assigned in vendor order so any page order applies identically. A `REVISION_CONFLICT` does not fail the job (doc 02's `error_class=revision_conflict` is superseded): the job completes, the record is quarantined once, `audit_log` gets `import.revision_conflict`, `import_jobs.counts` carries per-reason counts and the feed is `incomplete`.
 - Pages may arrive in any order and events within a page may be reordered. `provider_state` is a pure function of the set of non-superseded revisions: for each `source_event_id` the highest `source_revision` wins (tombstone removes it), never "last applied wins". Replaying the same cut in any order yields identical state; `state_version` increments only when the recomputed state differs.
 - Whole-job rejects (no apply, job `failed`, `error_class=schema_invalid` or `cursor_invalid`): malformed page envelope, cut mismatch between pages, tenant mismatch on the cursor.
-- Per-record quarantine reasons (00): `SCHEMA_INVALID` (also tenant mismatch, unknown provider, vendor `known_at` beyond the mock clock plus skew bound), `REVISION_CONFLICT`, `MISSING_OCCURRED_AT`, `OCCURRED_AFTER_KNOWN`. Valid records of the same cut are applied and the checkpoint advances, but the feed's `feed_checkpoints.completeness` is set to `incomplete`, which makes readiness `needs_review` with `FEED_INCOMPLETE` until an operator resolves the record (re-import after fix, or explicit discard with audit) and a later validated sync sets it back to `complete`.
+- Per-record quarantine reasons (00): `SCHEMA_INVALID` (also unknown provider; the vendor-`known_at`-in-the-future bound is not implemented), `REVISION_CONFLICT`, `MISSING_OCCURRED_AT`, `OCCURRED_AFTER_KNOWN`. Valid records of the same cut are applied and the checkpoint advances, but the feed's `feed_checkpoints.completeness` is set to `incomplete`, which makes readiness `needs_review` with `FEED_INCOMPLETE` until an operator resolves the record (re-import after fix, or explicit discard with audit) and a later validated sync sets it back to `complete`.
 
 ## 5. Watermarks and warehouse upsert
 
 `feed_checkpoints` holds two independent rows per tenant and brand: `feed_id='crm_events'` (cursor, `cut`, `source_watermark` = max `known_at` applied, `last_validated_sync_at` = job finish time, `completeness`) and `feed_id='warehouse_delivery'` (highest contiguous `outbox.seq` of `warehouse_upsert` items in `synced`). Freshness (doc 02/03) uses `last_validated_sync_at`; analytics lag uses the warehouse row. A stalled warehouse never makes the feed stale, and a stale feed never blocks warehouse delivery.
 
-`warehouse_upsert` outbox rows are created in the apply transaction with `event_key = '<event_id>:<revision>'` (unique per tenant and operation type, so a replayed apply cannot append duplicates). Delivery to Snowflake uses `MERGE ... ON (tenant_id, event_id, revision)` (local adapter: `INSERT ... ON CONFLICT (tenant_id, event_id, revision) DO UPDATE`), batched. Crash after warehouse success but before the fenced outbox update: the lease expires, the batch is re-sent, the upsert rewrites identical rows. Leasing, fencing and backoff are exactly those of doc 06.
+The outbox row carries no payload; delivery joins `event_revisions` and sends `{provider_id, event_type, occurred_at, known_at, is_tombstone, plan_ref}`. `warehouse_upsert` outbox rows are created in the apply transaction with `event_key = '<event_id>:<revision>'` (unique per tenant and operation type, so a replayed apply cannot append duplicates). Delivery to Snowflake uses `MERGE ... ON (tenant_id, event_id, revision)` (local adapter: `INSERT ... ON CONFLICT (tenant_id, event_id, revision) DO UPDATE`), batched. Crash after warehouse success but before the fenced outbox update: the lease expires, the batch is re-sent, the upsert rewrites identical rows. Leasing, fencing and backoff are exactly those of doc 06.
 
 ## 6. HTTP client policy (`tl_worker.http`)
 

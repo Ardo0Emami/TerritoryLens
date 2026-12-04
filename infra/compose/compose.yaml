@@ -96,6 +96,69 @@ services:
       CRM_MOCK_CONTROLS: "true"
       CRM_MOCK_CONTROL_TOKEN: ${CRM_MOCK_CONTROL_TOKEN:-dev-crm-control-token}
       CRM_MOCK_CLIENT_SECRET: ${CRM_MOCK_CLIENT_SECRET:-dev-crm-client-secret}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8081/healthz')"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # SQS + S3 only; the app code is the same boto3 path as AWS, with AWS_ENDPOINT_URL set.
+  localstack:
+    image: localstack/localstack:3.8.1
+    environment:
+      SERVICES: sqs,s3
+    expose:
+      - "4566"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  # One-shot: creates the import queue (visibility timeout, redrive to the DLQ) and the bucket.
+  localstack_init:
+    image: tl-toolbox
+    working_dir: /work
+    command: ["uv", "run", "python", "-m", "tl_worker", "provision"]
+    volumes:
+      - ../..:/work
+      - uvcache:/root/.cache/uv
+    environment: &aws_env
+      <<: *py_env
+      APP_ENV: demo
+      DEMO_AUTH: enabled
+      QUEUE_MODE: sqs
+      QUEUE_URL: http://localstack:4566/000000000000/tl-import
+      DLQ_URL: http://localstack:4566/000000000000/tl-import-dlq
+      OBJECT_STORE_MODE: s3
+      ARTIFACT_BUCKET: tl-artifacts
+      AWS_ENDPOINT_URL: http://localstack:4566
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test  # LocalStack accepts any; production uses the role, not these
+      AWS_SECRET_ACCESS_KEY: test
+    depends_on:
+      localstack:
+        condition: service_healthy
+
+  # Import worker: SQS jobs -> CRM events -> PostgreSQL, then warehouse delivery (doc 07).
+  worker:
+    image: tl-toolbox
+    working_dir: /work
+    command: ["uv", "run", "python", "-m", "tl_worker", "import-worker"]
+    volumes:
+      - ../..:/work
+      - uvcache:/root/.cache/uv
+    environment:
+      <<: *aws_env
+      CRM_BASE_URL: http://crm_mock:8081
+      CRM_CLIENT_SECRET: ${CRM_MOCK_CLIENT_SECRET:-dev-crm-client-secret}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      localstack_init:
+        condition: service_completed_successfully
+      crm_mock:
+        condition: service_healthy
 
   web:
     image: tl-web

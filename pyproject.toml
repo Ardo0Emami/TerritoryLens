@@ -81,5 +81,5 @@ no_implicit_reexport = true
 strict_equality = true
 
 [[tool.mypy.overrides]]
-module = "yaml"
+module = ["yaml", "boto3"]
 ignore_missing_imports = true
