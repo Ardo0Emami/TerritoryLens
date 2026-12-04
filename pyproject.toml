@@ -1,0 +1,69 @@
+[project]
+name = "territorylens"
+version = "0.0.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "tl-decision", "tl-api", "tl-worker", "tl-crm-mock", "tl-scoring-lambda", "tl-pipelines",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = [
+  "packages/decision", "services/api", "services/worker",
+  "services/crm_mock", "services/scoring_lambda", "pipelines",
+]
+
+[tool.uv.sources]
+tl-decision = { workspace = true }
+tl-api = { workspace = true }
+tl-worker = { workspace = true }
+tl-crm-mock = { workspace = true }
+tl-scoring-lambda = { workspace = true }
+tl-pipelines = { workspace = true }
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["docs"]  # design docs are not code, and are read-only
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+addopts = "--strict-markers --import-mode=importlib"
+testpaths = ["packages", "services", "pipelines", "tests"]
+markers = [
+  "ac(id): acceptance criterion proved by this test, e.g. ac('AC-01')",
+  "integration: needs the Compose postgres service",
+  "adapters: cloud-adapter contract tests (live calls UNRUN without credentials)",
+]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = [
+  "packages/decision/src", "services/api/src", "services/worker/src",
+  "services/crm_mock/src", "services/scoring_lambda/src", "pipelines/src",
+]
+packages = ["tl_decision", "tl_api", "tl_worker", "tl_crm_mock", "tl_scoring_lambda", "tl_pipelines"]
+explicit_package_bases = true
+
+# strict for tl_decision (per-module overrides: mypy cannot set `strict` per module)
+[[tool.mypy.overrides]]
+module = "tl_decision.*"
+disallow_any_generics = true
+disallow_subclassing_any = true
+disallow_untyped_calls = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+disallow_untyped_decorators = true
+warn_return_any = true
+no_implicit_optional = true
+warn_unused_ignores = true
+no_implicit_reexport = true
+strict_equality = true

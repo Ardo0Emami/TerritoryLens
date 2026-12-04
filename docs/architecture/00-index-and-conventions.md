@@ -162,3 +162,13 @@ There is no AWS or Snowflake account yet. Every external dependency has a local 
 | Briefing | `BRIEFING_PROVIDER` | `none` | `anthropic` (+ key via secret ref) |
 
 Adapters are selected by one factory per port in `tl_api.config` / `tl_worker.config`. Cloud adapters are implemented and contract-tested against the same port test suite as the local ones, with live calls `UNRUN` until credentials exist.
+
+## Toolchain decision (owner rule: everything dockerized)
+
+The host needs only Docker and Git. `infra/compose/compose.yaml` defines a `toolbox` service (image `tl-toolbox`, built from `infra/docker/toolbox.Dockerfile`: Python 3.12, uv, Node 22, pnpm, GNU make, Docker CLI for kind) with the repo mounted at `/work`. `scripts/tl.ps1 <target>` and `scripts/tl.sh <target>` run `docker compose run --rm toolbox make <target>`. Browser tests run in the pinned `mcr.microsoft.com/playwright` image. Integration tests reach PostgreSQL at the Compose service `postgres`.
+
+## Registered during implementation
+
+| Step | Names |
+| --- | --- |
+| A1 | Env: `POSTGRES_PASSWORD`, `WORKER_DATABASE_URL`, `OBJECT_STORE_ROOT`, `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `TL_BRIEFING_API_KEY`. Toolbox pins: uv 0.9.5, Node 22.11.0, pnpm 9.15.0, kind v0.25.0, postgres 17.2. |

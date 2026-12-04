@@ -16,7 +16,7 @@ Synthetic territory planner for life-sciences field ops. Spec: `docs/TerritoryLe
 - New names go into doc 00 before use. Never hardcode secrets.
 
 ## Commands
-`make demo` · `make verify` · `make verify-unit|verify-int|verify-e2e` · PowerShell mirrors in `scripts/*.ps1`.
+Host needs only Docker + Git. Every target runs inside the `toolbox` container (Python 3.12, uv, Node 22, pnpm, GNU make): `scripts/tl.ps1 <target>` (Windows) or `./scripts/tl.sh <target>`, e.g. `demo`, `verify`, `verify-unit`, `verify-int`, `verify-e2e`. Run guide: `docs/RUNNING.md` (keep it current with every step).
 
 ## Reporting
-Each AC is `PASS`, `FAIL` or `UNRUN` with command and evidence path in `docs/implementation-status.md`. No cloud provisioning, live credentials or GitHub publication without explicit authorization.
+Each AC is `PASS`, `FAIL` or `UNRUN` with command and evidence path in `docs/implementation-status.md`. Every commit is pushed to `origin` (https://github.com/Ardo0Emami/TerritoryLens). The spec and `docs/architecture/14-implementation-plan.md` stay untracked. No cloud provisioning or live credentials without explicit authorization.

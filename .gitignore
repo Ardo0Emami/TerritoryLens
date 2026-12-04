@@ -1,1 +1,21 @@
 docs/architecture/14-implementation-plan.md
+docs/TerritoryLens-Claude-Code-Specification.md
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+*.egg-info/
+# Node
+node_modules/
+web/dist/
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+# Local env and evidence scratch
+.env
+evidence/tmp/

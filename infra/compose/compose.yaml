@@ -1,0 +1,43 @@
+name: territorylens
+
+services:
+  postgres:
+    image: postgres:17.2
+    environment:
+      POSTGRES_USER: tl_migrator
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tl_dev_password}
+      POSTGRES_DB: tl
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tl_migrator -d tl"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  toolbox:
+    image: tl-toolbox
+    build:
+      context: ../..
+      dockerfile: infra/docker/toolbox.Dockerfile
+    working_dir: /work
+    volumes:
+      - ../..:/work
+      - uvcache:/root/.cache/uv
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      UV_PROJECT_ENVIRONMENT: /opt/venv
+      UV_LINK_MODE: copy
+      MIGRATION_DATABASE_URL: postgresql+psycopg://tl_migrator:${POSTGRES_PASSWORD:-tl_dev_password}@postgres:5432/tl
+    env_file:
+      - path: ../../.env
+        required: false
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  uvcache:
