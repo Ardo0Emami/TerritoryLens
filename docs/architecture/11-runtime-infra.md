@@ -61,7 +61,7 @@ flowchart LR
 
 ## 2. Configuration and environment
 
-Config is loaded once at startup by `tl_api.config.Settings` (pydantic-settings); invalid combinations fail fast with exit code 2.
+Config is loaded once at startup by `tl_platform.config.Settings` (pydantic-settings); invalid combinations fail fast with exit code 2.
 
 | Variable | Values / default | Notes |
 | --- | --- | --- |

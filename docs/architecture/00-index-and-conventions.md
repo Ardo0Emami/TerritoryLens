@@ -55,6 +55,7 @@ services/worker/          connector import worker, outbox dispatcher, simulation
 services/crm_mock/        synthetic HTTP CRM with fault scripts (package tl_crm_mock)
 services/scoring_lambda/  thin Lambda handler wrapping tl_decision (package tl_scoring_lambda)
 packages/decision/        tl_decision: features, scoring, readiness, model evaluator, policy rules
+packages/platform/        tl_platform: settings, db (engine, tenant_tx), Alembic migrations, ports, adapters + env factories (shared by api, worker, pipelines)
 pipelines/                export, manifest, duckdb, datafusion, parity, publish, ml (package tl_pipelines)
 infra/compose/  infra/k8s/  infra/terraform/
 tests/fixtures/           golden.yaml (readable), generator seeds; tests/ e2e + cross-service
@@ -161,7 +162,7 @@ There is no AWS or Snowflake account yet. Every external dependency has a local 
 | `CrmClientPort` | `CRM_BASE_URL` | `crm_mock` service | real CRM URL |
 | Briefing | `BRIEFING_PROVIDER` | `none` | `anthropic` (+ key via secret ref) |
 
-Adapters are selected by one factory per port in `tl_api.config` / `tl_worker.config`. Cloud adapters are implemented and contract-tested against the same port test suite as the local ones, with live calls `UNRUN` until credentials exist.
+Adapters are selected by one factory per port in `tl_platform.factory` (settings in `tl_platform.config`), shared by api and worker. Cloud adapters are implemented and contract-tested against the same port test suite as the local ones, with live calls `UNRUN` until credentials exist.
 
 ## Toolchain decision (owner rule: everything dockerized)
 
@@ -173,3 +174,5 @@ The host needs only Docker and Git. `infra/compose/compose.yaml` defines a `tool
 | --- | --- |
 | A2 | `Versions.policy_checksum`, `RankedRow`, `DECISION_VERSION="d1"`; `evaluate_readiness(..., as_of)` checks plan validity; golden fixture at `tests/fixtures/golden.yaml` (loader in test conftest). |
 | A1 | Env: `POSTGRES_PASSWORD`, `WORKER_DATABASE_URL`, `OBJECT_STORE_ROOT`, `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `TL_BRIEFING_API_KEY`. Toolbox pins: uv 0.9.5, Node 22.11.0, pnpm 9.15.0, kind v0.25.0, postgres 17.2. |
+| B2 | Env: `DEMO_CONTROLS` (demo clock/reset/eval-time/faults; refused in production), `SCORER_FAULT`, `QUEUE_URL`, `DLQ_URL`, `ARTIFACT_BUCKET`, `AWS_REGION`, `CRM_AUTH_SECRET_REF` (path of file holding the CRM bearer token), `SNOWFLAKE_PASSWORD`, `SNOWFLAKE_DATABASE`, `SNOWFLAKE_WAREHOUSE`; `.env.production.example`. Modules `tl_platform.config.Settings`, `tl_platform.ports`, `tl_platform.factory` (`make_identity/scorer/queue/object_store/warehouse/crm/clock`), `tl_platform.adapters.*`; `ScoreRequest`/`ScoreResponse` schema_version 1 (feature basis points in, `index`/`raw_micro`/`contributions` out); table `warehouse.events(tenant_id, event_id, revision, payload)`. |
+| B1 | `tl_platform.db.make_engine`, `tl_platform.db.tenant_tx`; Alembic revision `0001` in `tl_platform/migrations` (`packages/platform/alembic.ini`); `make migrate`; DB role passwords are taken from the existing `DATABASE_URL` / `WORKER_DATABASE_URL`; `tl_app` has no access to `warehouse.events` (worker only); Compose toolbox now sets `DATABASE_URL`, `WORKER_DATABASE_URL`. |

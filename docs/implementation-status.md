@@ -1,7 +1,7 @@
 # Implementation status
 Updated: 2026-12-03T00:00:00Z · Commit: uncommitted · Gate: A (closed)
 ## Next unresolved item
-A1 and A2 (decision core) done and reviewed; Gate A closed; next is gate B (B1 schema + RLS, B2 config + adapters).
+A1 and A2 (decision core) done and reviewed; Gate A closed; B1 (schema + RLS) and B2 (config + adapters) done; next is B3 (API serving).
 ## Acceptance
 | AC | Status | Command | Evidence |
 | --- | --- | --- | --- |
@@ -11,7 +11,7 @@ A1 and A2 (decision core) done and reviewed; Gate A closed; next is gate B (B1 s
 | AC-04 | UNRUN | `make verify` | UNRUN: not implemented yet |
 | AC-05 | UNRUN | `pnpm -C web exec playwright test keyboard-journey axe` | UNRUN: not implemented yet |
 | AC-06 | UNRUN | `make verify-int` | UNRUN: not implemented yet |
-| AC-07 | UNRUN | `uv run pytest tests/integration -m ac07` | UNRUN: not implemented yet |
+| AC-07 | UNRUN | `uv run pytest tests/integration -m ac07` | UNRUN overall: base part PASS via `powershell -File scripts/tl.ps1 verify-int` (`tests/integration/test_rls_isolation.py`, `test_pooled_tenant_switch.py`, catalog check in `test_migrations.py`); revocation and analytics-scope parts not implemented |
 | AC-08 | UNRUN | `uv run pytest tests/integration -m ac08` | UNRUN: not implemented yet |
 | AC-09 | UNRUN | `uv run pytest tests/integration -m ac09` | UNRUN: not implemented yet |
 | AC-10 | UNRUN | `uv run pytest tests/integration -m ac10` | UNRUN: not implemented yet |
