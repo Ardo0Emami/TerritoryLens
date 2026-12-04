@@ -109,3 +109,10 @@ def test_latest_touch_wins(mk, mkev) -> None:  # type: ignore[no-untyped-def]
 def test_naive_datetime_rejected(mk) -> None:  # type: ignore[no-untyped-def]
     with pytest.raises(ValueError):
         mk(eval_time=datetime(2026, 1, 5, 12, 0))
+
+
+def test_overlapping_restrictions_reevaluate_after_the_last_ends(mk) -> None:  # type: ignore[no-untyped-def]
+    a = Restriction("a", ts("2025-12-01T00:00:00Z"), ts("2026-01-06T00:00:00Z"))
+    b = Restriction("b", ts("2025-12-01T00:00:00Z"), ts("2026-01-07T00:00:00Z"))
+    assert evaluate(mk(restrictions=(a, b))).readiness.reevaluate_at == ts("2026-01-07T00:00:00Z")
+    assert evaluate(mk(restrictions=(a, OPEN))).readiness.reevaluate_at is None

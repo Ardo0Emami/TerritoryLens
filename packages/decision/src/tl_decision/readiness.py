@@ -31,9 +31,16 @@ def evaluate_readiness(
     blocked = ReadinessStatus.blocked
     review = ReadinessStatus.needs_review
 
-    for r in facts.restrictions:
-        if r.starts_at <= eval_time and (r.ends_at is None or eval_time < r.ends_at):
-            return Readiness(blocked, (ReasonCode.RESTRICTION_ACTIVE,), (), r.ends_at)
+    active = [
+        r
+        for r in facts.restrictions
+        if r.starts_at <= eval_time and (r.ends_at is None or eval_time < r.ends_at)
+    ]
+    if active:
+        # blocked until the last active restriction ends; open-ended means no re-evaluation time
+        ends = [r.ends_at for r in active]
+        until = None if None in ends else max(e for e in ends if e is not None)
+        return Readiness(blocked, (ReasonCode.RESTRICTION_ACTIVE,), (), until)
 
     codes: list[ReasonCode] = []
     if facts.feed.completeness != Completeness.complete:

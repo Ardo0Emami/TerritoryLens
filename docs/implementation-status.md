@@ -1,11 +1,11 @@
 # Implementation status
-Updated: 2026-12-03T00:00:00Z · Commit: uncommitted · Gate: A (in progress)
+Updated: 2026-12-03T00:00:00Z · Commit: uncommitted · Gate: A (closed)
 ## Next unresolved item
-A1 and A2 (decision core) done pending commit; next is gate B (B1 schema + RLS, B2 config + adapters).
+A1 and A2 (decision core) done and reviewed; Gate A closed; next is gate B (B1 schema + RLS, B2 config + adapters).
 ## Acceptance
 | AC | Status | Command | Evidence |
 | --- | --- | --- | --- |
-| AC-01 | PASS | `powershell -File scripts/tl.ps1 lint typecheck verify-unit` (`pytest -m "ac(\"AC-01\")"`) | `packages/decision/tests/test_scoring_oracle.py`, `test_readiness.py`, `test_cooldown_boundary.py`, `test_policy.py`; fixture `tests/fixtures/golden.yaml` |
+| AC-01 | PASS | `powershell -File scripts/tl.ps1 lint typecheck verify-unit` | `packages/decision/tests/test_scoring_oracle.py`, `test_readiness.py`, `test_cooldown_boundary.py`, `test_policy.py`; fixture `tests/fixtures/golden.yaml` |
 | AC-02 | UNRUN | `make verify-int` | UNRUN: core unit part done (`packages/decision/tests/test_golden.py` Mon-Fri cuts, stale case); API/preview/Playwright parts not implemented |
 | AC-03 | UNRUN | `make verify-unit verify-int` | UNRUN overall: unit part done (`packages/decision/tests/test_window.py`, `test_golden.py`); DB and pipeline parts not implemented |
 | AC-04 | UNRUN | `make verify` | UNRUN: not implemented yet |
@@ -29,7 +29,7 @@ A1 and A2 (decision core) done pending commit; next is gate B (B1 schema + RLS, 
 | AC-22 | UNRUN | `make benchmark` | UNRUN: not implemented yet |
 | AC-23 | UNRUN | `uv run python scripts/check_acceptance.py` | UNRUN: not implemented yet |
 ## Gates
-A: in progress | B: not started | C: not started | D: not started | E: not started
+A: closed | B: not started | C: not started | D: not started | E: not started
 ## Decisions (material, one line each, link to ADR or doc)
 - Toolchain runs only in the `toolbox` container (00 Toolchain decision); host needs Docker and Git.
 ## Environment notes (versions, ports, known local blockers)
