@@ -27,6 +27,7 @@ services:
       - ../..:/work
       - uvcache:/root/.cache/uv
       - /var/run/docker.sock:/var/run/docker.sock
+      - webmodules:/work/web/node_modules
     environment:
       UV_PROJECT_ENVIRONMENT: /opt/venv
       UV_LINK_MODE: copy
@@ -61,8 +62,6 @@ services:
     image: tl-toolbox
     working_dir: /work
     command: ["uv", "run", "uvicorn", "tl_api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080"]
-    ports:
-      - "127.0.0.1:8080:8080"
     volumes:
       - ../..:/work
       - uvcache:/root/.cache/uv
@@ -79,6 +78,32 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  web:
+    image: tl-web
+    build:
+      context: ../../web
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      - api
+
+  playwright:
+    profiles: [e2e]
+    image: mcr.microsoft.com/playwright:v1.65.2-noble
+    working_dir: /work/web
+    init: true
+    ipc: host
+    command: ["npx", "playwright", "test"]
+    volumes:
+      - ../../web:/work/web
+      - webmodules:/work/web/node_modules
+    environment:
+      BASE_URL: http://web
+      CI: "1"
+    depends_on:
+      - web
+
 volumes:
   pgdata:
   uvcache:
+  webmodules:

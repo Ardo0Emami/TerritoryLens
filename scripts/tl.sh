@@ -1,4 +1,18 @@
 #!/bin/sh
 # Run make targets inside the toolbox container: scripts/tl.sh verify-unit
+# Browser tests (verify-e2e, and the last step of verify) run on the host via scripts/e2e.sh.
 cd "$(dirname "$0")/.." || exit 1
-exec docker compose -f infra/compose/compose.yaml run --rm --build toolbox make "$@"
+e2e=0; targets=""
+for a in "$@"; do
+  case "$a" in
+    verify-e2e) e2e=1 ;;
+    verify) e2e=1; targets="$targets lint typecheck verify-unit verify-int web-check" ;;
+    *) targets="$targets $a" ;;
+  esac
+done
+if [ -n "$targets" ]; then
+  # shellcheck disable=SC2086
+  docker compose -f infra/compose/compose.yaml run --rm --build toolbox make $targets || exit $?
+fi
+[ "$e2e" = 1 ] && exec sh scripts/e2e.sh
+exit 0

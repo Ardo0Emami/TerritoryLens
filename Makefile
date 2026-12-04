@@ -1,5 +1,5 @@
 # Runs inside the toolbox (scripts/tl.ps1 | scripts/tl.sh).
-.PHONY: openapi migrate lint typecheck verify-unit verify-int verify-e2e verify demo
+.PHONY: openapi migrate lint typecheck verify-unit verify-int verify-e2e verify demo web-gen web-check
 
 migrate:
 	uv run alembic -c packages/platform/alembic.ini upgrade head
@@ -20,10 +20,19 @@ verify-unit:
 verify-int:
 	uv run pytest -m integration
 
-verify-e2e:
-	@echo "no e2e tests yet (added in B5)"
+web-gen:
+	cd web && pnpm install --frozen-lockfile && pnpm gen:api
 
-verify: lint typecheck verify-unit verify-int verify-e2e
+# tsc + unit tests + generated-client drift check
+web-check:
+	cd web && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm gen:api && git diff --exit-code -- src/api/schema.d.ts
+
+# Needs sibling compose services, so it works on a host with make/docker, not inside the toolbox
+# (scripts/tl.* run it on the host instead).
+verify-e2e:
+	sh scripts/e2e.sh
+
+verify: lint typecheck verify-unit verify-int web-check verify-e2e
 
 demo:
 	@echo "demo: added in B5"

@@ -42,7 +42,7 @@ scripts/tl.sh verify-int     # integration tests against Compose postgres
 ## API in demo mode
 
 ```sh
-docker compose -f infra/compose/compose.yaml up -d api     # postgres -> migrate -> uvicorn on 127.0.0.1:8080
+docker compose -f infra/compose/compose.yaml up -d web     # postgres -> migrate -> api; nginx on 127.0.0.1:8080 proxies /v1 and /_demo to the api
 curl -s -XPOST localhost:8080/_demo/seed                    # golden scenario (POST /_demo/reset re-seeds from scratch)
 curl -s -XPOST localhost:8080/_demo/clock -H 'content-type: application/json' -d '{"now":"2026-01-06T10:15:00Z"}'
 curl -s -H 'X-Demo-Principal: rep-north' localhost:8080/v1/me
@@ -52,8 +52,24 @@ curl -s -XPOST -H 'X-Demo-Principal: rep-north' -H 'content-type: application/js
 
 Demo principals: `rep-north`, `op-north`, `rep-south`, `rep-unassigned`, `no-membership`. The `/_demo/*` routes and the `X-Eval-Time` header (a per-request evaluation time, e.g. `2026-01-06T10:05:00Z`) exist only with `APP_ENV=demo|test` and `DEMO_CONTROLS=true`. The feed checkpoint is the Monday sync, so with the real clock readiness shows `FEED_STALE`; set the clock or `X-Eval-Time` to a golden cut (Mon 2026-01-05 to Wed 2026-01-07) to see the documented states. `SCORER_FAULT=timeout|unavailable` makes previews return `score_unavailable`. OpenAPI: `scripts/tl.sh openapi` rewrites `services/api/openapi.json` (a test fails when it drifts).
 
+## Web UI and browser tests
+
+```sh
+docker compose -f infra/compose/compose.yaml up -d --build web   # then seed (below)
+curl -s -XPOST localhost:8080/_demo/seed
+```
+
+Open http://localhost:8080 and pick a demo identity (`rep-north` shows territory `north-1`). The seeded data is Monday's snapshot; with the real clock every provider reads `FEED_STALE`, so set the demo clock first (`/_demo/clock`, see above) to e.g. `2026-01-06T10:15:00Z`. The API is only reachable through that port (nginx); `api` publishes none.
+
+```sh
+powershell -File scripts/tl.ps1 web-gen web-check   # regenerate web/src/api/schema.d.ts; tsc + Vitest + client drift check
+powershell -File scripts/tl.ps1 verify-e2e          # Playwright (needs the pinned image mcr.microsoft.com/playwright:v1.65.2-noble)
+```
+
+`verify-e2e` runs on the host through `scripts/e2e.ps1` / `scripts/e2e.sh` because it starts sibling compose services (the toolbox cannot bind-mount the repo for them). It rebuilds `web`, resets the demo data, adds 60 providers (`tests/e2e/bulk_seed.py`) and runs `web/e2e/*.spec.ts` in the `playwright` service (reports in `web/test-results/`). `tl.ps1 verify` runs the toolbox targets, then this. Do not run it while you depend on the demo data: it resets it.
+
 ## Coming in later steps
 
 - `demo` (seeded local product): placeholder, added in B5. Today it only prints a message.
-- `verify-e2e` (browser tests): placeholder, added in B5.
+- Decisions and policy screens in the UI are inactive until C3 and D1.
 - kind smoke test (`smoke-k8s`): not yet implemented.

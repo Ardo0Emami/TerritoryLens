@@ -1,0 +1,25 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { DT_10_15, setClock, signInAs } from './helpers'
+
+async function audit(page: Page, info: TestInfo, name: string) {
+  const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  await info.attach(`axe-${name}.json`, { body: JSON.stringify(r.violations, null, 2), contentType: 'application/json' })
+  expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical'), name).toEqual([])
+}
+
+test('list, detail and open preview have no serious or critical axe violations', async ({ page, request }, info) => {
+  await setClock(request, DT_10_15)
+  await signInAs(page, 'rep-north')
+  await page.goto('/t/north-1')
+  await expect(page.locator('tbody tr').first()).toBeVisible()
+  await audit(page, info, 'list')
+
+  await page.getByRole('link', { name: 'Dr. Synthetic 1042' }).click()
+  await expect(page.getByText('Snapshot evidence (historical)').first()).toBeVisible()
+  await audit(page, info, 'detail')
+
+  await page.getByRole('button', { name: 'Preview' }).click()
+  await expect(page.getByRole('dialog').getByText('Live check at')).toBeVisible()
+  await audit(page, info, 'preview')
+})
