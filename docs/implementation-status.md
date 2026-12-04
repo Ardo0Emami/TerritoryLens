@@ -1,13 +1,13 @@
 # Implementation status
 Updated: 2026-12-03T00:00:00Z · Commit: uncommitted · Gate: A (in progress)
 ## Next unresolved item
-A1 scaffold done pending commit; next is A2 decision core (`scripts/tl.ps1 verify-unit`).
+A1 and A2 (decision core) done pending commit; next is gate B (B1 schema + RLS, B2 config + adapters).
 ## Acceptance
 | AC | Status | Command | Evidence |
 | --- | --- | --- | --- |
-| AC-01 | UNRUN | `uv run pytest packages/decision -m ac01` | UNRUN: not implemented yet |
-| AC-02 | UNRUN | `make verify-int` | UNRUN: not implemented yet |
-| AC-03 | UNRUN | `make verify-unit verify-int` | UNRUN: not implemented yet |
+| AC-01 | PASS | `powershell -File scripts/tl.ps1 lint typecheck verify-unit` (`pytest -m "ac(\"AC-01\")"`) | `packages/decision/tests/test_scoring_oracle.py`, `test_readiness.py`, `test_cooldown_boundary.py`, `test_policy.py`; fixture `tests/fixtures/golden.yaml` |
+| AC-02 | UNRUN | `make verify-int` | UNRUN: core unit part done (`packages/decision/tests/test_golden.py` Mon-Fri cuts, stale case); API/preview/Playwright parts not implemented |
+| AC-03 | UNRUN | `make verify-unit verify-int` | UNRUN overall: unit part done (`packages/decision/tests/test_window.py`, `test_golden.py`); DB and pipeline parts not implemented |
 | AC-04 | UNRUN | `make verify` | UNRUN: not implemented yet |
 | AC-05 | UNRUN | `pnpm -C web exec playwright test keyboard-journey axe` | UNRUN: not implemented yet |
 | AC-06 | UNRUN | `make verify-int` | UNRUN: not implemented yet |

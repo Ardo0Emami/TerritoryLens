@@ -171,4 +171,5 @@ The host needs only Docker and Git. `infra/compose/compose.yaml` defines a `tool
 
 | Step | Names |
 | --- | --- |
+| A2 | `Versions.policy_checksum`, `RankedRow`, `DECISION_VERSION="d1"`; `evaluate_readiness(..., as_of)` checks plan validity; golden fixture at `tests/fixtures/golden.yaml` (loader in test conftest). |
 | A1 | Env: `POSTGRES_PASSWORD`, `WORKER_DATABASE_URL`, `OBJECT_STORE_ROOT`, `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `TL_BRIEFING_API_KEY`. Toolbox pins: uv 0.9.5, Node 22.11.0, pnpm 9.15.0, kind v0.25.0, postgres 17.2. |

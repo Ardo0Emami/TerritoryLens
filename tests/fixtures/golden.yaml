@@ -1,0 +1,122 @@
+# Golden fixture (doc 03). Hand-calculated; doc 03's tables win over this file.
+# Event rule: known_at defaults to occurred_at + 5 minutes; rev defaults to 1.
+snapshot:
+  as_of: "2026-01-05T12:00:00Z"   # Monday; snapshot cut = known_cut = eval_time
+  policy: v4
+  window: ["2025-12-22T12:00:00Z", "2026-01-05T12:00:00Z"]   # half-open
+
+policies:
+  v4:
+    rules: {schema_version: 1, cooldown_hours: 48, freshness_max_age_minutes: 1440}
+    canonical: '{"cooldown_hours":48,"freshness_max_age_minutes":1440,"schema_version":1}'
+    checksum: "sha256:db44e5de3e97a3c5fbc6db61ef8b62e979556b76fe46c5fb29ea5ba081492acb"
+  v5:
+    rules: {schema_version: 1, cooldown_hours: 72, freshness_max_age_minutes: 1440}
+    canonical: '{"cooldown_hours":72,"freshness_max_age_minutes":1440,"schema_version":1}'
+    checksum: "sha256:c1717a5220cf9a4576e74de3f3b9b8c5bff10438d0d70dd38d01f27f826380f8"
+
+# Validated syncs, all complete, identical for both tenants.
+feed_syncs:
+  - "2026-01-05T11:30:00Z"
+  - "2026-01-06T10:10:00Z"
+  - "2026-01-08T09:30:00Z"
+  - "2026-01-09T09:30:00Z"
+
+tenants:
+  t-north:
+    brand: br-north
+    plan: {plan_id: PLAN-7, target_contacts: 4, valid_from: "2025-10-01T00:00:00Z"}
+    territories:
+      north-1: [1008, 1015, 1042, 1051, 1063, 1077, 1090, 1099, 1120]
+      north-2: [2001, 2002]
+    no_plan: [1063]
+    restrictions:
+      - {id: r-1051, provider: 1051, starts_at: "2025-12-01T00:00:00Z", ends_at: null}
+      - {id: r-2002, provider: 2002, starts_at: "2025-12-01T00:00:00Z", ends_at: null}
+    events:
+      - {id: e-1042-1, provider: 1042, kind: inbound_response, occurred_at: "2025-12-29T09:00:00Z"}
+      - {id: e-1042-2, provider: 1042, kind: inbound_response, occurred_at: "2025-12-31T09:00:00Z"}
+      - {id: e-1042-3, provider: 1042, kind: inbound_response, occurred_at: "2026-01-02T09:00:00Z"}
+      - {id: e-1042-4, provider: 1042, kind: inbound_response, occurred_at: "2026-01-04T09:00:00Z"}
+      - {id: e-1042-5, provider: 1042, kind: outreach_completed, occurred_at: "2026-01-02T00:00:00Z"}
+      - {id: e-1042-dt1, provider: 1042, kind: digital_touch, occurred_at: "2026-01-06T10:00:00Z", known_at: "2026-01-06T10:10:00Z"}
+      - {id: e-1008-1, provider: 1008, kind: inbound_response, occurred_at: "2025-12-24T09:00:00Z"}
+      - {id: e-1008-2, provider: 1008, kind: inbound_response, occurred_at: "2025-12-27T09:00:00Z"}
+      - {id: e-1008-3, provider: 1008, kind: inbound_response, occurred_at: "2025-12-30T09:00:00Z"}
+      - {id: e-1008-4, provider: 1008, kind: inbound_response, occurred_at: "2026-01-02T09:00:00Z"}
+      - {id: e-1015-1, provider: 1015, kind: inbound_response, occurred_at: "2025-12-26T09:00:00Z"}
+      - {id: e-1015-2, provider: 1015, kind: inbound_response, occurred_at: "2025-12-30T09:00:00Z"}
+      - {id: e-1015-3, provider: 1015, kind: inbound_response, occurred_at: "2026-01-03T09:00:00Z"}
+      - {id: e-1077-1, provider: 1077, kind: inbound_response, occurred_at: "2025-12-28T09:00:00Z"}
+      - {id: e-1077-2, provider: 1077, kind: inbound_response, occurred_at: "2025-12-31T09:00:00Z"}
+      - {id: e-1077-3, provider: 1077, kind: inbound_response, occurred_at: "2026-01-03T09:00:00Z"}
+      - {id: e-1077-4, provider: 1077, kind: outreach_completed, occurred_at: "2025-12-30T21:36:00Z"}   # 5d 14h 24m before as_of
+      - {id: e-1090-1, provider: 1090, kind: inbound_response, occurred_at: "2025-12-22T11:59:59Z"}   # below lower edge: not counted
+      - {id: e-1090-2, provider: 1090, kind: inbound_response, occurred_at: "2025-12-22T12:00:00Z"}   # lower edge: counted
+      - {id: e-1090-3, provider: 1090, kind: inbound_response, occurred_at: "2026-01-03T09:00:00Z"}
+      - {id: e-1090-4, provider: 1090, kind: inbound_response, occurred_at: "2026-01-05T12:00:00Z", known_at: "2026-01-05T12:00:00Z"}   # upper edge: not counted
+      - {id: e-1090-5, provider: 1090, kind: outreach_completed, occurred_at: "2025-12-22T12:00:00Z"}   # 14d, clamped
+      - {id: e-1120-a, rev: 1, provider: 1120, kind: inbound_response, occurred_at: "2026-01-02T10:00:00Z"}
+      - {id: e-1120-a, rev: 2, provider: 1120, kind: inbound_response, occurred_at: "2026-01-02T10:00:00Z", known_at: "2026-01-04T08:00:00Z", tombstone: true}
+      - {id: e-1120-b, rev: 1, provider: 1120, kind: inbound_response, occurred_at: "2025-12-21T10:00:00Z"}   # outside window
+      - {id: e-1120-b, rev: 2, provider: 1120, kind: inbound_response, occurred_at: "2025-12-23T10:00:00Z", known_at: "2026-01-02T09:00:00Z"}   # correction moves in
+      - {id: e-1099-1, provider: 1099, kind: outreach_completed, plan_ref: PLAN-7, occurred_at: "2025-12-24T09:00:00Z"}
+      - {id: e-1099-2, provider: 1099, kind: outreach_completed, plan_ref: PLAN-7, occurred_at: "2025-12-28T09:00:00Z"}
+      - {id: e-1099-3, provider: 1099, kind: outreach_completed, plan_ref: PLAN-7, occurred_at: "2026-01-02T09:00:00Z"}
+      - {id: e-1099-4, provider: 1099, kind: outreach_completed, plan_ref: PLAN-7, occurred_at: "2026-01-05T11:59:59Z", known_at: "2026-01-05T12:00:00Z"}   # known_at == cut: visible
+    # status: raw_micro/score/rank are hand-calculated (doc 03). null = not applicable.
+    expected:
+      - {territory: north-1, provider: 1008, interest: 8000, follow_up_due: 10000, coverage_gap: 10000, raw_micro: 90000000, score: 90, status: eligible, rank: 1}
+      - {territory: north-1, provider: 1015, interest: 6000, follow_up_due: 10000, coverage_gap: 10000, raw_micro: 80000000, score: 80, status: eligible, rank: 2}
+      - {territory: north-1, provider: 1042, interest: 8000, follow_up_due: 5000, coverage_gap: 10000, raw_micro: 72500000, score: 73, status: eligible, rank: 3}
+      - {territory: north-1, provider: 1077, interest: 6000, follow_up_due: 8000, coverage_gap: 10000, raw_micro: 73000000, score: 73, status: eligible, rank: 4}
+      - {territory: north-1, provider: 1090, interest: 4000, follow_up_due: 10000, coverage_gap: 10000, raw_micro: 70000000, score: 70, status: eligible, rank: 5}
+      - {territory: north-1, provider: 1120, interest: 2000, follow_up_due: 10000, coverage_gap: 10000, raw_micro: 60000000, score: 60, status: eligible, rank: 6}
+      - {territory: north-1, provider: 1099, interest: 0, follow_up_due: 0, coverage_gap: 0, raw_micro: 0, score: 0, status: eligible, rank: 7}
+      - {territory: north-1, provider: 1051, interest: null, follow_up_due: null, coverage_gap: null, raw_micro: null, score: null, status: blocked, reasons: [RESTRICTION_ACTIVE], rank: null}
+      - {territory: north-1, provider: 1063, interest: 0, follow_up_due: 10000, coverage_gap: null, raw_micro: null, score: null, status: needs_review, reasons: [EVIDENCE_MISSING], rank: null}
+      - {territory: north-2, provider: 2001, interest: 0, follow_up_due: 10000, coverage_gap: 10000, raw_micro: 50000000, score: 50, status: eligible, rank: 1}
+      - {territory: north-2, provider: 2002, interest: null, follow_up_due: null, coverage_gap: null, raw_micro: null, score: null, status: blocked, reasons: [RESTRICTION_ACTIVE], rank: null}
+
+  t-south:
+    brand: br-south
+    plan: {plan_id: PLAN-S1, target_contacts: 4, valid_from: "2025-10-01T00:00:00Z"}
+    territories:
+      south-1: [1008, 1042]
+      south-2: [1700]
+    no_plan: []
+    restrictions: []
+    events:
+      - {id: e-s1042-1, provider: 1042, kind: inbound_response, occurred_at: "2025-12-24T09:00:00Z"}
+      - {id: e-s1042-2, provider: 1042, kind: inbound_response, occurred_at: "2025-12-27T09:00:00Z"}
+      - {id: e-s1042-3, provider: 1042, kind: inbound_response, occurred_at: "2025-12-30T09:00:00Z"}
+      - {id: e-s1042-4, provider: 1042, kind: inbound_response, occurred_at: "2026-01-02T09:00:00Z"}
+      - {id: e-s1042-5, provider: 1042, kind: inbound_response, occurred_at: "2026-01-04T09:00:00Z"}
+      - {id: e-s1042-6, provider: 1042, kind: outreach_completed, plan_ref: PLAN-S1, occurred_at: "2026-01-04T12:00:00Z"}
+    expected:
+      - {territory: south-1, provider: 1042, interest: 10000, follow_up_due: 1429, coverage_gap: 7500, raw_micro: 66251500, score: 66, status: eligible, rank: 1}
+      - {territory: south-1, provider: 1008, interest: 0, follow_up_due: 10000, coverage_gap: 10000, raw_micro: 50000000, score: 50, status: eligible, rank: 2}
+      - {territory: south-2, provider: 1700, interest: 0, follow_up_due: 10000, coverage_gap: 10000, raw_micro: 50000000, score: 50, status: eligible, rank: 1}
+
+# Cut (eval_time = known_cut), policy -> expected for provider 1042 in t-north.
+# Features/score always come from the Monday as_of: 8000 / 5000 / 10000 and 73.
+timeline_1042_north:
+  - {cut: "2026-01-05T12:00:00Z", policy: v4, status: eligible, reasons: [], reevaluate_at: null}
+  - {cut: "2026-01-06T10:05:00Z", policy: v4, status: eligible, reasons: [], reevaluate_at: null}
+  - {cut: "2026-01-06T10:15:00Z", policy: v4, status: blocked, reasons: [COOLDOWN_ACTIVE], reevaluate_at: "2026-01-08T10:00:00Z", evidence: e-1042-dt1}
+  - {cut: "2026-01-07T12:00:00Z", policy: v4, status: needs_review, reasons: [FEED_STALE], reevaluate_at: null}
+  - {cut: "2026-01-08T10:00:00Z", policy: v4, status: eligible, reasons: [], reevaluate_at: null}
+  - {cut: "2026-01-08T11:00:00Z", policy: v4, status: eligible, reasons: [], reevaluate_at: null}
+  - {cut: "2026-01-08T11:00:00Z", policy: v5, status: blocked, reasons: [COOLDOWN_ACTIVE], reevaluate_at: "2026-01-09T10:00:00Z", evidence: e-1042-dt1}
+  - {cut: "2026-01-09T09:59:59Z", policy: v5, status: blocked, reasons: [COOLDOWN_ACTIVE], reevaluate_at: "2026-01-09T10:00:00Z", evidence: e-1042-dt1}
+  - {cut: "2026-01-09T10:00:00Z", policy: v5, status: eligible, reasons: [], reevaluate_at: null}
+  - {cut: "2026-01-09T10:01:00Z", policy: v5, status: eligible, reasons: [], reevaluate_at: null}
+
+# Wednesday cut, t-north: latest sync <= cut is Tue 10:10Z, age 1550 min > 1440.
+stale_case:
+  cut: "2026-01-07T12:00:00Z"
+  expected:
+    - {provider: 1042, status: needs_review, reasons: [FEED_STALE], reevaluate_at: null}
+    - {provider: 1063, status: needs_review, reasons: [FEED_STALE], reevaluate_at: null}
+    - {provider: 1051, status: blocked, reasons: [RESTRICTION_ACTIVE], reevaluate_at: null}
+    - {provider: 2002, status: blocked, reasons: [RESTRICTION_ACTIVE], reevaluate_at: null}
