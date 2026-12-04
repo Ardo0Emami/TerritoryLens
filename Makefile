@@ -1,5 +1,8 @@
 # Runs inside the toolbox (scripts/tl.ps1 | scripts/tl.sh).
-.PHONY: lint typecheck verify-unit verify-int verify-e2e verify demo
+.PHONY: migrate lint typecheck verify-unit verify-int verify-e2e verify demo
+
+migrate:
+	uv run alembic -c packages/platform/alembic.ini upgrade head
 
 lint:
 	uv run ruff format --check .
@@ -9,11 +12,10 @@ typecheck:
 	uv run mypy
 
 verify-unit:
-	uv run pytest -m "not integration and not adapters"
+	uv run pytest -m "not integration"
 
-# no integration tests yet: pytest exit 5 (nothing collected) is success
 verify-int:
-	uv run pytest -m integration || [ $$? -eq 5 ]
+	uv run pytest -m integration
 
 verify-e2e:
 	@echo "no e2e tests yet (added in B5)"

@@ -30,6 +30,8 @@ services:
     environment:
       UV_PROJECT_ENVIRONMENT: /opt/venv
       UV_LINK_MODE: copy
+      DATABASE_URL: postgresql+psycopg://tl_app:${POSTGRES_PASSWORD:-tl_dev_password}@postgres:5432/tl
+      WORKER_DATABASE_URL: postgresql+psycopg://tl_worker:${POSTGRES_PASSWORD:-tl_dev_password}@postgres:5432/tl
       MIGRATION_DATABASE_URL: postgresql+psycopg://tl_migrator:${POSTGRES_PASSWORD:-tl_dev_password}@postgres:5432/tl
     env_file:
       - path: ../../.env

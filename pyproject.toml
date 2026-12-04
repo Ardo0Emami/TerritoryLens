@@ -7,19 +7,28 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13", "pyyaml>=6"]
+dev = [
+    "pytest>=8",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "pyyaml>=6",
+    "pytest-asyncio>=1.5.0",
+    "respx>=0.23.1",
+    "moto[s3,sqs]>=5.2.6",
+]
 
 [tool.uv]
 package = false
 
 [tool.uv.workspace]
 members = [
-  "packages/decision", "services/api", "services/worker",
+  "packages/decision", "packages/platform", "services/api", "services/worker",
   "services/crm_mock", "services/scoring_lambda", "pipelines",
 ]
 
 [tool.uv.sources]
 tl-decision = { workspace = true }
+tl-platform = { workspace = true }
 tl-api = { workspace = true }
 tl-worker = { workspace = true }
 tl-crm-mock = { workspace = true }
