@@ -1,5 +1,5 @@
 """Entry points: `python -m tl_worker provision | enqueue-import --tenant T | import-worker |
-dispatcher [--once] | reconcile [--resend | --abandon]`."""
+dispatcher [--once] | reconcile [--resend | --abandon] | redrive`."""
 
 import argparse
 import json
@@ -53,6 +53,25 @@ def provision(s: Settings) -> None:
             pass
 
 
+def redrive(s: Settings) -> int:
+    """Move every message of the DLQ back to the import queue with its body (job ID) intact.
+    Receive, send, delete: SQS StartMessageMoveTask is not usable on LocalStack 3.8 (the task
+    fails after returning a handle), and this works the same on AWS. Returns the count moved."""
+    import boto3
+
+    assert s.dlq_url and s.queue_url
+    sqs = boto3.client("sqs", region_name=s.aws_region, endpoint_url=s.aws_endpoint_url)
+    moved = 0
+    while msgs := sqs.receive_message(
+        QueueUrl=s.dlq_url, MaxNumberOfMessages=10, WaitTimeSeconds=1
+    ).get("Messages"):
+        for m in msgs:
+            sqs.send_message(QueueUrl=s.queue_url, MessageBody=m["Body"])  # send first: no loss
+            sqs.delete_message(QueueUrl=s.dlq_url, ReceiptHandle=m["ReceiptHandle"])
+            moved += 1
+    return moved
+
+
 def build(s: Settings) -> tuple[ImportDeps, WarehousePort]:
     assert s.worker_database_url, "WORKER_DATABASE_URL required"
     engine: Engine = make_engine(s.worker_database_url)
@@ -77,6 +96,7 @@ def main(
     ap = argparse.ArgumentParser(prog="tl_worker")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("provision")
+    sub.add_parser("redrive")
     sub.add_parser("deliver-warehouse")
     sub.add_parser("enqueue-import").add_argument("--tenant", required=True)
     sub.add_parser("import-worker").add_argument("--once", action="store_true")
@@ -89,6 +109,9 @@ def main(
     s = settings or Settings()
     if a.cmd == "provision":
         provision(s)
+        return 0
+    if a.cmd == "redrive":
+        print(redrive(s))
         return 0
     if a.cmd in ("dispatcher", "reconcile"):
         disp = dispatcher or build_dispatcher(s)

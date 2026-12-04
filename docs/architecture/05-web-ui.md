@@ -40,7 +40,7 @@ flowchart TD
 
 Sign-in: production redirects to the OIDC provider (authorization code with PKCE; the token is held in memory only). Demo mode shows a picker of fictitious principals under a persistent "Local demo identity" banner (driven by `auth_mode` from `/v1/me`). Before any identity exists the UI detects demo mode by probing `GET /_demo/seed` (405 when the demo routes are mounted, 404 otherwise); the chosen key is kept in `localStorage` as `tl.principal` and sent as `X-Demo-Principal`.
 
-Build status (B4): decisions (`/v1/decisions`, delivery status) and the policy screens do not exist in the API yet. Their routes render a "Not active in this build" state (C3, D1); Prioritize and Defer render `aria-disabled` with the reason and no handler.
+Build status (C3): decisions and the delivery status screen are live (Prioritize and Defer call `POST /v1/decisions`; they stay `aria-disabled` with the reason while no live eligible preview exists). The policy screens do not exist in the API yet (D1): their routes render a "Not active in this build" state.
 
 ## 2. Data fetching
 

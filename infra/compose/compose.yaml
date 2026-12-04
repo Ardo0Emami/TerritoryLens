@@ -34,11 +34,14 @@ services:
       DATABASE_URL: postgresql+psycopg://tl_app:${POSTGRES_PASSWORD:-tl_dev_password}@postgres:5432/tl
       WORKER_DATABASE_URL: postgresql+psycopg://tl_worker:${POSTGRES_PASSWORD:-tl_dev_password}@postgres:5432/tl
       MIGRATION_DATABASE_URL: postgresql+psycopg://tl_migrator:${POSTGRES_PASSWORD:-tl_dev_password}@postgres:5432/tl
+      S3_CONTRACT_ENDPOINT: http://localstack:4566  # tests/pipelines/test_s3_contract.py
     env_file:
       - path: ../../.env
         required: false
     depends_on:
       postgres:
+        condition: service_healthy
+      localstack:
         condition: service_healthy
 
   migrate:
@@ -100,6 +103,7 @@ services:
       CRM_MOCK_CLIENT_SECRET: ${CRM_MOCK_CLIENT_SECRET:-dev-crm-client-secret}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8081/healthz')"]
+      start_period: 300s  # first start syncs the venv from a cold uv cache
       interval: 3s
       timeout: 3s
       retries: 20

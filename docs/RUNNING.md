@@ -4,6 +4,8 @@ Everything runs in Docker. The host needs only Docker (Compose v2, running), Git
 
 Below, `tl` means `powershell -File scripts/tl.ps1` on Windows and `scripts/tl.sh` on Linux/macOS.
 
+The `curl` and `docker compose ... sh -c '...'` snippets are POSIX shell. On Windows run them in Git Bash (installed with Git) and set `MSYS_NO_PATHCONV=1` first, otherwise Git Bash rewrites `/work/...` arguments into `C:/Program Files/Git/work/...`; Windows PowerShell 5.1 strips the double quotes inside JSON arguments and aliases `curl` to `Invoke-WebRequest`. The `tl` targets and plain `docker compose ... run` commands without quoted JSON work in both.
+
 ## 1. Clone and configure
 
 ```powershell
@@ -68,18 +70,13 @@ docker compose -f infra/compose/compose.yaml logs -f worker      # job progress,
 
 The worker pages the CRM under a fixed cut, stages pages under `staging/tenant=<id>/job=<id>/`, applies everything in one transaction, then advances `feed_checkpoints` (`crm_events`) and delivers `warehouse_upsert` rows (`warehouse_delivery` checkpoint). Status: `import_jobs`, `quarantined_records` (reason codes), `audit_log` (`import.revision_conflict`). The demo seed and the importer share one event digest (`tl_platform.digest`), so importing the golden events over a seeded database reports no conflicts.
 
-**DLQ redrive.** A message that is received 5 times without being acknowledged moves to `tl-import-dlq`. Inspect `import_jobs.error_class` for the job, fix the cause (credentials, CRM outage, code), then move the messages back, keeping their job IDs:
+**DLQ redrive.** A message that is received 5 times without being acknowledged moves to `tl-import-dlq`. Inspect `import_jobs.error_class` for the job, fix the cause (credentials, CRM outage, code), then move the messages back (`redrive` receives each DLQ message, sends the same body to `tl-import`, then deletes it, and prints the count; LocalStack 3.8's `StartMessageMoveTask` fails after returning a handle, so it is not used):
 
 ```
-docker compose -f infra/compose/compose.yaml run --rm worker sh -c 'python - <<EOF
-import boto3
-sqs = boto3.client("sqs")
-dlq = sqs.get_queue_attributes(QueueUrl="http://localstack:4566/000000000000/tl-import-dlq", AttributeNames=["QueueArn"])["Attributes"]["QueueArn"]
-print(sqs.start_message_move_task(SourceArn=dlq))
-EOF'
+docker compose -f infra/compose/compose.yaml run --rm worker uv run python -m tl_worker redrive
 ```
 
-(On AWS the same call works without an endpoint; LocalStack 3.8 may not implement `StartMessageMoveTask`, then receive from the DLQ and `send_message` the same body to `tl-import`.) Never build new job IDs for a redrive. `tl smoke-import` is the Compose-level check: it needs LocalStack and `crm_mock`, runs the real worker process against its own throwaway database and queues, enqueues an import for `t-south` and expects the checkpoint at the vendor cut (6) and six warehouse rows; it does not touch the demo data.
+(On AWS the same call works without an endpoint.) Never build new job IDs for a redrive. `tl smoke-import` is the Compose-level check: it needs LocalStack and `crm_mock`, runs the real worker process against its own throwaway database and queues, enqueues an import for `t-south` and expects the checkpoint at the vendor cut (6) and six warehouse rows; it does not touch the demo data.
 
 ### Prioritize, watch delivery, script CRM faults, retry (C3)
 
@@ -90,7 +87,7 @@ curl -s -XPOST localhost:8080/_demo/clock -H 'content-type: application/json' -d
 curl -s -XPOST localhost:8080/_demo/clock -H 'content-type: application/json' -d '{"now":"2026-01-09T10:05:00Z"}'
 ```
 
-Open territory `north-1`, provider 1042, click Preview (eligible), then Prioritize and Record prioritize. The app opens Delivery status: the CRM note shows Pending, then Synced with the CRM receipt (it polls every 3 seconds while pending). Defer is available for any provider, needs no preview and sends no CRM note. The same flow through the API: `POST /v1/providers/1042/decision-preview`, then `POST /v1/decisions` with an `Idempotency-Key` header (8-64 characters) and the `preview_ref`; `GET /v1/decisions/{id}` shows `delivery` (`state`, `attempts`, `last_attempt_at`, `receipt_id`). Repeating the request with the same key and body returns the original decision (`Idempotent-Replayed: true`); the same key with a different body is `409 idempotency_key_reuse`; a changed policy, provider state or feed since the preview is `409 dependency_changed` with `details.changed`.
+Open territory `north-1`, provider 1042, click Preview (eligible), then Prioritize and Record prioritize. The app opens Delivery status: the CRM note shows Pending, then Synced with the CRM receipt (it polls every 3 seconds while pending). Defer is available for any provider, needs no preview and sends no CRM note. The same flow through the API: `POST /v1/providers/1042/decision-preview`, then `POST /v1/decisions` with an `Idempotency-Key` header (8-64 characters) and the body `{action, provider_id, territory_id, snapshot_ref, preview_ref}` (`preview_ref` from the preview; defer sends none); `GET /v1/decisions/{id}` shows `delivery` (`state`, `attempts`, `last_attempt_at`, `receipt_id`). Repeating the request with the same key and body returns the original decision (`Idempotent-Replayed: true`); the same key with a different body is `409 idempotency_key_reuse`; a changed policy, provider state or feed since the preview is `409 dependency_changed` with `details.changed`.
 
 The dispatcher is the `dispatcher` Compose service (`python -m tl_worker dispatcher`; add `--scale dispatcher=2` for two, leases make that safe). It shares the demo clock with the API through the `democlock` volume (`DEMO_CLOCK_FILE`), so its pre-dispatch recheck evaluates at the demo time; leases and backoff use the wall clock. Logs: `docker compose -f infra/compose/compose.yaml logs -f dispatcher`.
 

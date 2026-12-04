@@ -19,6 +19,7 @@ web/dist/
 # Local env and evidence scratch
 .env
 evidence/tmp/
+evidence/object-store/
 web/test-results/
 web/playwright-report/
 .pnpm-store/

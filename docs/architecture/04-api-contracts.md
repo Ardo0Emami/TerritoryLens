@@ -144,7 +144,7 @@ Content-Length is checked before parsing (`413`); chunked bodies are cut at the 
 
 ### 7.1 `GET /v1/me`
 
-`200`: `{ "principal": {"id", "display_name"}, "auth_mode": "oidc|demo", "tenant": {"id","name","brand"}, "roles": ["rep","operator"], "territories": [{"id","name","snapshot": {"ref","as_of","policy_version","generation"}}], "active_policy_version": "v4", "features": {"preview_cache": "off", "challenger": "off", "briefing": "off"} }` (flag values per 00). Territory list contains only assigned territories. A principal with memberships in several tenants gets the tenant of the first membership by `tenant_id`; tenant switching is out of scope (open question 1).
+`200`: `{ "principal": {"id", "display_name"}, "auth_mode": "oidc|demo", "tenant": {"id","name","brand"}, "roles": ["rep","operator"], "territories": [{"id","name","snapshot": {"ref","as_of","policy_version","generation"}}], "active_policy_version": "v4", "features": {"preview_cache": "off", "challenger": "off", "briefing": "off"} }` (flag values per 00). Territory list contains only assigned territories. Every `snapshot.generation` in the API is the pointer generation while that snapshot is live (it also advances on rollback, so readers see a rollback); for a snapshot that is no longer live it is the snapshot's own creation sequence (doc 08). A principal with memberships in several tenants gets the tenant of the first membership by `tenant_id`; tenant switching is out of scope (open question 1).
 
 ### 7.2 `GET /v1/territories/{id}/recommendations`
 

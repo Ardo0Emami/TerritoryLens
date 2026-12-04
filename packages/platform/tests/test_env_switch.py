@@ -75,6 +75,7 @@ def test_local_env_file_selects_local_adapters() -> None:
         {"demo_auth": "enabled"},
         {"scorer_fault": "timeout"},
         {"demo_controls": "true"},
+        {"demo_clock_file": "/democlock/now"},
     ],
 )
 def test_production_refuses_demo_and_fault_controls(over: dict[str, str]) -> None:

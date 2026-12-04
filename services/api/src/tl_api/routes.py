@@ -72,13 +72,19 @@ def _evidence(ev: Evaluation) -> list[dict[str, Any]]:
 
 
 def _snapshot(conn: Any, tenant: str, sid: str, territory: str | None = None) -> Any:
-    """Published snapshot row, or 410 snapshot_removed (restart href is added by the caller)."""
+    """Published snapshot row, or 410 snapshot_removed (restart href is added by the caller).
+    `generation` is the pointer generation while the snapshot is live (it moves on rollback),
+    else the snapshot's own creation sequence."""
     row = conn.execute(
         text(
-            "SELECT snapshot_id::text, brand_id, territory_id, as_of, policy_version, "
-            "model_version, feature_version, decision_version, generation FROM snapshots "
-            "WHERE tenant_id = :t AND snapshot_id = CAST(:s AS uuid) AND status = 'published' "
-            "AND (CAST(:r AS text) IS NULL OR territory_id = :r)"
+            "SELECT s.snapshot_id::text, s.brand_id, s.territory_id, s.as_of, s.policy_version, "
+            "s.model_version, s.feature_version, s.decision_version, "
+            "coalesce(p.generation, s.generation) AS generation FROM snapshots s "
+            "LEFT JOIN snapshot_pointer p ON p.tenant_id = s.tenant_id AND p.brand_id = s.brand_id "
+            "AND p.territory_id = s.territory_id AND p.snapshot_id = s.snapshot_id "
+            "WHERE s.tenant_id = :t AND s.snapshot_id = CAST(:s AS uuid) "
+            "AND s.status = 'published' "
+            "AND (CAST(:r AS text) IS NULL OR s.territory_id = :r)"
         ),
         {"t": tenant, "s": sid, "r": territory},
     ).first()

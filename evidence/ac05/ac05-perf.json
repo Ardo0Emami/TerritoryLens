@@ -1,6 +1,6 @@
 {
   "ac": "AC-05",
-  "measured_at": "2026-12-04T17:19:34.526Z",
+  "measured_at": "2026-12-04T18:50:00.850Z",
   "seeded_bulk_providers": 10000,
   "api": {
     "rows": 50,
@@ -10,9 +10,9 @@
   },
   "browser": {
     "rows_rendered": 50,
-    "navigation_to_first_row_ms": 123,
+    "navigation_to_first_row_ms": 114,
     "recommendations_request": {
-      "request_to_response_end_ms": 20.306,
+      "request_to_response_end_ms": 16.6,
       "body_bytes": 11578
     }
   },

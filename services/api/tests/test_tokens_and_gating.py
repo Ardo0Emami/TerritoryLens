@@ -36,3 +36,18 @@ def test_production_app_has_no_demo_routes_and_ignores_the_demo_identity(monkeyp
     r = c.get("/v1/me", headers={"X-Demo-Principal": "rep-north"})
     assert (r.status_code, r.json()["error"]["code"]) == (401, "unauthenticated")
     assert c.get("/healthz").status_code == 200
+
+
+def test_commit_fault_hooks_run_only_in_the_test_environment():
+    from tl_api import testing
+
+    calls: list[str] = []
+    testing.HOOKS["after_locks"] = lambda: calls.append("hit")
+    try:
+        for env in ("production", "demo"):
+            testing.fire("after_locks", env)
+        assert calls == []
+        testing.fire("after_locks", "test")
+        assert calls == ["hit"]
+    finally:
+        testing.HOOKS.clear()
