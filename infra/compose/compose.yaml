@@ -99,6 +99,7 @@ services:
     command: ["npx", "playwright", "test"]
     volumes:
       - ../../web:/work/web
+      - ../../evidence:/work/evidence
       - webmodules:/work/web/node_modules
     environment:
       BASE_URL: http://web

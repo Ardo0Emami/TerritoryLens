@@ -1,5 +1,5 @@
 # Runs inside the toolbox (scripts/tl.ps1 | scripts/tl.sh).
-.PHONY: openapi migrate lint typecheck verify-unit verify-int verify-e2e verify demo demo-stop demo-reset demo-replay web-gen web-check
+.PHONY: openapi migrate lint typecheck verify-unit verify-int verify-e2e ac05-perf verify demo demo-stop demo-reset demo-replay web-gen web-check
 
 migrate:
 	uv run alembic -c packages/platform/alembic.ini upgrade head
@@ -31,6 +31,10 @@ web-check:
 # (scripts/tl.* run it on the host instead).
 verify-e2e:
 	sh scripts/e2e.sh
+
+# AC-05: 10,000 providers, writes evidence/ac05/ac05-perf.json (resets demo data)
+ac05-perf:
+	sh scripts/e2e.sh perf
 
 verify: lint typecheck verify-unit verify-int web-check verify-e2e
 

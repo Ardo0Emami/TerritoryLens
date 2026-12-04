@@ -6,6 +6,7 @@ from tl_decision.types import RankedRow, ReadinessStatus
 
 def rank_rows(rows: Iterable[RankedRow]) -> list[RankedRow]:
     """Eligible rows ranked by index desc, provider_id asc; others follow unranked."""
+    rows = list(rows)  # a generator would be exhausted by the first pass
     eligible = [r for r in rows if r.status == ReadinessStatus.eligible]
     others = [r for r in rows if r.status != ReadinessStatus.eligible]
     if any(r.index is None for r in eligible):

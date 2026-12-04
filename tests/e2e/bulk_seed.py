@@ -1,5 +1,6 @@
-"""Adds 60 eventless providers (score 50) to north-1 and publishes the next snapshot, so the
-Playwright list-filters spec sees 67 ranked rows (two pages). Run after /_demo/reset."""
+"""Adds BULK_COUNT (default 60) eventless providers (score 50) to north-1 and publishes the next
+snapshot, so the list-filters spec sees 67 ranked rows (two pages). BULK_COUNT=10000 is the AC-05
+perf load. Run after /_demo/reset."""
 
 import os
 
@@ -8,7 +9,7 @@ from tl_api.facts import parse, publish_snapshot
 from tl_platform.db import make_engine, tenant_tx
 
 with tenant_tx(make_engine(os.environ["MIGRATION_DATABASE_URL"]), "t-north") as c:
-    for pid in range(3001, 3061):
+    for pid in range(3001, 3001 + int(os.environ.get("BULK_COUNT", "60"))):
         p = {"p": pid, "s": "cardiology" if pid % 2 == 0 else "oncology"}
         c.execute(
             text(

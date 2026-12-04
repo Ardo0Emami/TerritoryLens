@@ -2,12 +2,14 @@
 # Browser tests (verify-e2e, and the last step of verify) run on the host via scripts/e2e.ps1.
 Set-Location (Join-Path $PSScriptRoot '..')
 $e2e = $false
+$perf = $false
 if ($args[0] -in 'demo', 'demo-stop', 'demo-reset', 'demo-replay') { & (Join-Path $PSScriptRoot 'demo.ps1') $args[0]; exit $LASTEXITCODE }
 $targets = @(foreach ($a in $args) {
-  if ($a -eq 'verify-e2e') { $e2e = $true } elseif ($a -eq 'verify') { $e2e = $true; 'lint'; 'typecheck'; 'verify-unit'; 'verify-int'; 'web-check' } else { $a }
+  if ($a -eq 'ac05-perf') { $perf = $true } elseif ($a -eq 'verify-e2e') { $e2e = $true } elseif ($a -eq 'verify') { $e2e = $true; 'lint'; 'typecheck'; 'verify-unit'; 'verify-int'; 'web-check' } else { $a }
 })
 if ($targets) {
   docker compose -f infra/compose/compose.yaml run --rm --build toolbox make @targets
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
+if ($perf) { & (Join-Path $PSScriptRoot 'e2e.ps1') perf; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
 if ($e2e) { & (Join-Path $PSScriptRoot 'e2e.ps1'); exit $LASTEXITCODE }

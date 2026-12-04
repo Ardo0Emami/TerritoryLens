@@ -1,0 +1,28 @@
+{
+  "ac": "AC-05",
+  "measured_at": "2026-12-04T17:19:34.526Z",
+  "seeded_bulk_providers": 10000,
+  "api": {
+    "rows": 50,
+    "limit": 50,
+    "has_more": true,
+    "payload_bytes": 11578
+  },
+  "browser": {
+    "rows_rendered": 50,
+    "navigation_to_first_row_ms": 123,
+    "recommendations_request": {
+      "request_to_response_end_ms": 20.306,
+      "body_bytes": 11578
+    }
+  },
+  "environment": {
+    "browser": "chromium 159.0.8154.6",
+    "node": "v22.23.5",
+    "os": "Linux 6.6.87.2-microsoft-standard-WSL2 (docker container)",
+    "cpus": 20,
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700H",
+    "total_mem_mb": 7781,
+    "note": "cold navigation through nginx to the compose api; indicative, not a benchmark"
+  }
+}

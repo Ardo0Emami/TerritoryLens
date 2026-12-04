@@ -71,11 +71,12 @@ tl demo-stop      # docker compose down (data volume kept; add `down -v` by hand
 tl lint typecheck verify-unit verify-int web-check
 tl verify-e2e
 tl verify          # all of the above
+tl ac05-perf       # AC-05: 10,000 providers, writes evidence/ac05/ac05-perf.json
 ```
 
 - `verify-unit`: decision core, adapters, contracts. `verify-int`: PostgreSQL integration tests (RLS, API, golden cuts, demo clock sync); each session creates and drops a throwaway `tl_test_*` database as `tl_app` / `tl_worker`.
 - `web-check`: tsc, Vitest, and a check that the generated client `web/src/api/schema.d.ts` matches the API.
-- `verify-e2e`: runs on the host. It rebuilds `web`, resets the demo data, adds 60 providers (`tests/e2e/bulk_seed.py`), then runs the 12 Playwright specs in the `playwright` service (image built from `infra/docker/playwright.Dockerfile` on Docker Hub's `node:22-bookworm`; no Microsoft registry needed). It resets the demo data, so do not run it while you depend on it. First run builds the image (about 7 minutes); reports are in `web/test-results/`.
+- `verify-e2e`: runs on the host. It rebuilds `web`, resets the demo data, adds 60 providers (`tests/e2e/bulk_seed.py`), then runs the Playwright specs (the perf spec is skipped here) in the `playwright` service (image built from `infra/docker/playwright.Dockerfile` on Docker Hub's `node:22-bookworm`; no Microsoft registry needed). It resets the demo data, so do not run it while you depend on it. First run builds the image (about 7 minutes); reports are in `web/test-results/`. `ac05-perf` does the same with 10,000 providers, runs only `ac05-perf.spec.ts`, resets the demo data again afterwards and rewrites the small committed evidence file.
 
 `scripts/tl.sh openapi` rewrites `services/api/openapi.json` (a test fails when it drifts). `tl migrate` runs Alembic on the Compose postgres (forward-only, safe to re-run).
 

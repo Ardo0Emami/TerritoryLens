@@ -17,7 +17,9 @@ def test_token_roundtrip_rotation_and_tamper():
     assert TokenKeys("k9:zzz").verify(tok) is None
 
 
-def test_production_app_has_no_demo_routes_and_ignores_the_demo_identity():
+def test_production_app_has_no_demo_routes_and_ignores_the_demo_identity(monkeypatch):
+    for k in ("DEMO_AUTH", "DEMO_CONTROLS", "SCORER_FAULT"):  # a copied .env sets these
+        monkeypatch.delenv(k, raising=False)
     s = Settings(
         _env_file=None,
         app_env="production",

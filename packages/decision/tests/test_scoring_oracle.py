@@ -73,3 +73,8 @@ def test_unranked_rows_have_null_rank_and_ranks_stay_dense() -> None:
         [RankedRow(5, B, None), RankedRow(2, E, 50), RankedRow(3, N, None), RankedRow(1, E, 60)]
     )
     assert [(r.provider_id, r.rank) for r in out] == [(1, 1), (2, 2), (3, None), (5, None)]
+
+
+def test_rows_from_a_generator_are_all_ranked() -> None:
+    out = rank_rows(r for r in [RankedRow(5, B, None), RankedRow(2, E, 50), RankedRow(1, E, 60)])
+    assert [(r.provider_id, r.rank) for r in out] == [(1, 1), (2, 2), (5, None)]

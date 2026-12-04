@@ -142,7 +142,7 @@ def publish_snapshot(
     ]
     facts = load_facts(conn, tenant, ctx, territory, ids, as_of)
     evals = {i: evaluate_at(tenant, ctx, facts[i], as_of, as_of) for i in ids}
-    ranked = rank_rows(  # a list: rank_rows walks its input twice
+    ranked = rank_rows(
         [
             RankedRow(i, e.readiness.status, e.breakdown.index if e.breakdown else None)
             for i, e in evals.items()
