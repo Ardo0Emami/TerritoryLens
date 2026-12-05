@@ -16,7 +16,8 @@ from tl_platform.ports import ScorerTimeout, ScorerUnavailable
 
 
 def handle_score(request: Mapping[str, Any]) -> dict[str, Any]:
-    if request.get("schema_version") != 1:
+    v = request.get("schema_version")
+    if type(v) is not int or v != 1:  # bool is an int: True must not pass as 1
         raise ValueError("unsupported schema_version")
     f = request["features"]
     b = score_baseline(FeatureVector(f["interest_bp"], f["follow_up_due_bp"], f["coverage_gap_bp"]))

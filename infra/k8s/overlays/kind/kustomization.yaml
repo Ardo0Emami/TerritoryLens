@@ -1,0 +1,35 @@
+# Local kind: in-cluster postgres, localstack (SQS+S3) and crm-mock; 1 replica; demo controls on.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - postgres.yaml
+  - localstack.yaml
+  - crm-mock.yaml
+  - provision-job.yaml
+images:
+  - {name: tl-api, newTag: dev}
+  - {name: tl-worker, newTag: dev}
+  - {name: tl-crm-mock, newTag: dev}
+configMapGenerator:
+  - name: tl-config
+    behavior: merge
+    literals:
+      - APP_ENV=demo
+      - AUTH_MODE=demo
+      - DEMO_AUTH=enabled
+      - DEMO_CONTROLS=true
+      - SCORER_MODE=local
+      - QUEUE_URL=http://localstack:4566/000000000000/tl-import
+      - DLQ_URL=http://localstack:4566/000000000000/tl-import-dlq
+      - ARTIFACT_BUCKET=tl-artifacts
+      - AWS_ENDPOINT_URL=http://localstack:4566
+      - AWS_REGION=us-east-1
+      - CRM_BASE_URL=http://crm-mock:8081
+patches:
+  - target: {kind: Deployment, name: "api|worker"}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 1}
+  - target: {kind: Job, name: snapshot}
+    patch: |-
+      - {op: replace, path: /spec/template/spec/containers/0/resources, value: {requests: {cpu: 250m, memory: 512Mi}, limits: {cpu: "2", memory: 2Gi}}}

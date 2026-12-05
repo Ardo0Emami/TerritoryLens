@@ -1,0 +1,76 @@
+# shortcut: the golden fixture cut is hard-coded; the coordinator (doc 11 section 4) that creates Jobs
+# from import_jobs rows is deferred, so Jobs are started by an operator or the smoke script.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+spec:
+  suspend: true   # started on purpose: kubectl patch job/migrate -p '{"spec":{"suspend":false}}'
+  backoffLimit: 1
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata: {labels: {app.kubernetes.io/name: migrate, app.kubernetes.io/component: batch}}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: tl-batch
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: migrate
+          image: tl-api   # carries tl_pipelines, tl_platform and the Alembic migrations
+          command: [alembic, -c, packages/platform/alembic.ini, upgrade, head]
+          envFrom: [{configMapRef: {name: tl-config}}, {secretRef: {name: tl-secrets}}]
+          resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: "500m", memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: snapshot
+spec:
+  suspend: true   # started on purpose: kubectl patch job/snapshot -p '{"spec":{"suspend":false}}'
+  backoffLimit: 2
+  activeDeadlineSeconds: 3600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata: {labels: {app.kubernetes.io/name: snapshot, app.kubernetes.io/component: batch}}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: tl-batch
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: snapshot
+          image: tl-api   # carries tl_pipelines, tl_platform and the Alembic migrations
+          command: [python, -m, tl_pipelines, run, --tenant, t-north, --brand, br-north, --as-of, "2026-01-05T12:00:00Z", --known-through, "2026-01-05T12:00:00Z", --publish]
+          envFrom: [{configMapRef: {name: tl-config}}, {secretRef: {name: tl-secrets}}]
+          resources: {requests: {cpu: 1, memory: 2Gi}, limits: {cpu: "2", memory: 4Gi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: audit
+spec:
+  suspend: true   # started on purpose: kubectl patch job/audit -p '{"spec":{"suspend":false}}'
+  backoffLimit: 1
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata: {labels: {app.kubernetes.io/name: audit, app.kubernetes.io/component: batch}}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: tl-batch
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: audit
+          image: tl-api   # carries tl_pipelines, tl_platform and the Alembic migrations
+          command: [python, -m, tl_pipelines, run, --tenant, t-south, --brand, br-south, --as-of, "2026-01-05T12:00:00Z", --known-through, "2026-01-05T12:00:00Z"]
+          envFrom: [{configMapRef: {name: tl-config}}, {secretRef: {name: tl-secrets}}]
+          resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {cpu: "500m", memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]

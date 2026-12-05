@@ -1,0 +1,23 @@
+# Environment-neutral workloads. Overlays set images, config values and (aws) service-account roles.
+# Secrets are never in git: every pod reads the Secret `tl-secrets` (DATABASE_URL, WORKER_DATABASE_URL,
+# MIGRATION_DATABASE_URL, CURSOR_HMAC_KEYS, CRM_CLIENT_SECRET, ...), created out of band
+# (kind: scripts/k8s_smoke.sh; aws: External Secrets / Secrets Manager).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs: {app.kubernetes.io/part-of: territorylens}
+resources:
+  - serviceaccounts.yaml
+  - api.yaml
+  - worker.yaml
+  - jobs.yaml
+configMapGenerator:
+  - name: tl-config
+    literals:
+      - APP_ENV=production
+      - AUTH_MODE=oidc
+      - SCORER_MODE=lambda
+      - SCORER_TIMEOUT_MS=2000
+      - QUEUE_MODE=sqs
+      - OBJECT_STORE_MODE=s3
+      - WAREHOUSE_MODE=postgres

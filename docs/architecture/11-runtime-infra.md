@@ -97,10 +97,10 @@ Each `make X` is a thin wrapper over `scripts/X.sh`; `scripts/X.ps1` implements 
 | `make demo` | `scripts/demo.ps1` | `compose up -d --build --wait`; runs migrate and demo-seed; prints URLs and demo logins |
 | `make demo-stop` / `demo-replay` / `demo-reset` | `scripts/demo-*.ps1` | stop keep data / replay golden fixture / wipe volumes and restart |
 | `make verify` | `scripts/verify.ps1` | ruff format+check, mypy (strict on `tl_decision`), `tsc --noEmit`, OpenAPI export + `git diff --exit-code web/src/api/schema.d.ts`, unit, PostgreSQL integration (Compose `postgres` or testcontainers-free fixture, see 12), parity, connector fault/race, isolation, Playwright+axe. Focused: `verify-unit`, `verify-int`, `verify-parity`, `verify-e2e` |
-| `make smoke-k8s` | `scripts/smoke-k8s.ps1` | create or reuse kind cluster `tl-smoke`, load images, `kubectl apply -k infra/k8s/overlays/kind`, wait for rollout, run snapshot and audit Jobs with fixture, assert via API, write `evidence/smoke-k8s/` |
-| `make smoke-cloud` | `scripts/smoke-cloud.ps1` | requires `TL_CLOUD_OK=1`, valid AWS and Snowflake credentials and a tagged disposable environment; Terraform apply, image push, Lambda publish and alias, Snowflake unload, both engines parse S3 artifacts, cold/warm Lambda cohorts, CRM retry; writes redacted `evidence/smoke-cloud/` |
+| `make smoke-k8s` | `scripts/smoke-k8s.ps1` | create or reuse kind cluster `tl-kind`, build and load images, `kubectl apply -k infra/k8s/overlays/kind`, run `migrate`, wait for rollout, `/readyz`, run `snapshot` and `audit` Jobs on the golden fixture, assert provider 1042 rank 3 through the API, write `evidence/smoke-k8s/` (implemented as `scripts/k8s_smoke.sh` inside the `tl-k8s` tools container; `smoke-k8s-down` deletes the cluster; `release-k8s` runs the api v1 to v2 to `rollout undo` check) |
+| `make smoke-cloud` | `scripts/smoke_cloud.py` | requires `TL_CLOUD_OK=1`, valid AWS and Snowflake credentials and a tagged disposable environment; Terraform apply, image push, Lambda publish and alias, Snowflake unload, both engines parse S3 artifacts, cold/warm Lambda cohorts, CRM retry; writes redacted `evidence/smoke-cloud/` |
 | `make benchmark` | `scripts/benchmark.ps1` | runs serving, batch, cost harness from 12; writes `evidence/benchmark/<run-id>/` |
-| `make destroy-cloud` | `scripts/destroy-cloud.ps1` | tag-guarded teardown (section 5), interactive confirm or `TL_DESTROY_APPROVED=<env-name>`; verifies residuals; writes cleanup receipt |
+| `make destroy-cloud` | `scripts/destroy_cloud.py` | tag-guarded teardown (section 5), requires `TL_DESTROY_APPROVED=<env-name>`; the residual sweep and cleanup receipt are not built yet |
 
 Missing prerequisites make the target print `UNRUN: <reason>` and exit 3 (distinct from failure, exit 1).
 
@@ -120,6 +120,7 @@ overlays/aws/    ECR image digests, IRSA service accounts, external secrets refs
 | `audit` | Job (`backoffLimit: 1`, `activeDeadlineSeconds: 900`) | 1 | 250m/256Mi, 500m/512Mi | exit code |
 | `coordinator` | Deployment | 1 | 100m/128Mi, 250m/256Mi | readiness `:9100` |
 
+- Not built in D3 (deferred, with HPA and NetworkPolicy): the coordinator. Snapshot and audit Jobs are created `suspend: true` and started by an operator or the smoke script, with the golden cut as arguments; kind's CNI does not enforce NetworkPolicy. Workers have no `:9100` endpoint yet: their readiness probe is an exec that imports `tl_worker`. The `dispatcher` runs as its own Deployment, and the Jobs use the `tl-api` image (it carries `tl_pipelines` and the migrations). Design of the coordinator:
 - The coordinator (package `tl_worker.coordinator`, entry `python -m tl_worker.coordinator`) creates snapshot and audit Jobs from `import_jobs` rows in `queued`, enforces at most one active snapshot Job per tenant and a global cap of 2 concurrent Jobs, marks `failed` on Job failure, and never writes snapshot pointers itself (the Job publishes via doc 08).
 - Pods run non-root, read-only root FS, `allowPrivilegeEscalation: false`, seccomp `RuntimeDefault`; NetworkPolicy default deny with explicit egress to RDS/SQS/S3 endpoints and the CRM.
 - `PodDisruptionBudget` `minAvailable: 1` for `api`. Rolling update `maxUnavailable: 0`, `maxSurge: 1`; rollback with `kubectl rollout undo` (section 6).
@@ -158,8 +159,8 @@ Least privilege (IRSA, one role per service account, no wildcards on resources):
 | Role | Allowed |
 | --- | --- |
 | `tl-api` | `lambda:InvokeFunction` on the `live` alias ARN only; `secretsmanager:GetSecretValue` on its DB secret; KMS decrypt for that secret |
-| `tl-worker` | `sqs:ReceiveMessage/DeleteMessage/SendMessage/GetQueueAttributes` on import queue and DLQ; `s3:GetObject` on `tenant/*/inbox/`; its DB secret |
-| `tl-batch` | `s3:GetObject/PutObject` on `exports/` and `snapshots/` prefixes (no `DeleteObject`, no `s3:*`); `kms:Decrypt/GenerateDataKey` on the bucket key; its DB secret |
+| `tl-worker` | `sqs:ReceiveMessage/DeleteMessage/SendMessage/GetQueueAttributes` on import queue and DLQ; `s3:GetObject/PutObject` on `staging/*` (the importer's staging prefix, Q9); its DB secret |
+| `tl-batch` | `s3:GetObject/PutObject` on `tenant=*` (run prefixes, doc 08) and `staging/*` (no `DeleteObject`, no `s3:*`); `kms:Decrypt/GenerateDataKey` on the bucket key; its DB secret |
 | CI deploy | OIDC trust limited to `repo:<owner>/TerritoryLens:ref:refs/heads/main` and environment `disposable`; `ecr:Push` to named repos, `lambda:UpdateFunctionCode/PublishVersion/UpdateAlias` on the scorer; Terraform state bucket access; no IAM admin outside a permissions boundary |
 
 - S3: SSE-KMS with a CMK, bucket versioning on, bucket policy denies non-TLS and requests not using KMS, block-public-access all four.
@@ -168,7 +169,7 @@ Least privilege (IRSA, one role per service account, no wildcards on resources):
 - RDS: single-AZ in disposable env, encrypted, `deletion_protection = false` only in `disposable`, `tl_migrator`/`tl_app`/`tl_worker` roles created by migration `0001`.
 - EKS: managed node group min 2 / max 3, `t3.medium`, private endpoint plus restricted public CIDR variable.
 
-**Disposable guard** (`modules/guard`): every resource carries tags `Project=TerritoryLens`, `Environment=disposable`, `TlEnvName=<name>`, `Owner=<var>`. `scripts/destroy-cloud.*` refuses unless the Terraform workspace name, state-backend key and the `TlEnvName` tag on the VPC all equal `TL_DESTROY_APPROVED`, and `Environment=disposable`. After `terraform destroy` it verifies, by tag query and by name: no ECR repos, S3 buckets with all versions and delete markers purged, no log groups, no EKS/ENIs/NAT/EIPs/load balancers, no RDS snapshots, Lambda versions removed; and lists Snowflake objects created by the smoke (`TL_SMOKE_*` prefix) and drops them. Output: `evidence/cleanup/<ts>.json`.
+**Disposable guard** (`modules/guard`): every resource carries (provider `default_tags`) `tl:disposable=true`, `tl:env=<name>`, `tl:owner=<var>`, `tl:expiry=<YYYY-MM-DD var>`, `Project=TerritoryLens`, `Environment=disposable`. `scripts/destroy_cloud.py` refuses unless `TL_DESTROY_APPROVED` equals the env name and every resource tagged `tl:env=<name>` (at least one) also has `tl:disposable=true`. After `terraform destroy` it verifies, by tag query and by name: no ECR repos, S3 buckets with all versions and delete markers purged, no log groups, no EKS/ENIs/NAT/EIPs/load balancers, no RDS snapshots, Lambda versions removed; and lists Snowflake objects created by the smoke (`TL_SMOKE_*` prefix) and drops them. Output: `evidence/cleanup/<ts>.json`.
 
 ## 6. Release and rollback
 
@@ -179,7 +180,7 @@ Least privilege (IRSA, one role per service account, no wildcards on resources):
 | Snapshot | publish new generation (doc 08) | explicit rollback restores prior ranking and increments `generation` (never decrements) | pointer history from `snapshot_pointer` |
 
 Compatibility rules (enforced by `tests/e2e/test_release_compat.py`, which runs API(N) against scorer(N-1) and API(N-1) against scorer(N)):
-1. Scorer request carries `schema_version`; response echoes it. Scorer N accepts `schema_version` N and N-1; API N accepts responses N and N-1.
+1. Scorer request carries `schema_version`; response echoes it. Scorer N accepts `schema_version` N and N-1 (while N=1, version 0 is the reserved N-1 slot with the same shape); API N accepts responses N and N-1.
 2. Changes to request/response are additive only within a major; new fields optional with defaults; removal requires two releases.
 3. Database migrations are expand/contract: release N may only add nullable columns/tables/indexes; destructive changes ship in N+1 after API N-1 is gone. API N must run against schema N and N-1 (`migration head` check in readiness permits `head` or `head-1`).
 4. `decision_version`, `feature_version`, `policy_version` on stored records are never rewritten; an old API must tolerate unknown newer versions by returning `SCORER_UNAVAILABLE` rather than guessing.

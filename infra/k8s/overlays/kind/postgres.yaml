@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: postgres}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: postgres}}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17.2
+          env:
+            - {name: POSTGRES_USER, value: tl_migrator}
+            - {name: POSTGRES_DB, value: tl}
+            - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: tl-secrets, key: POSTGRES_PASSWORD}}}
+          ports: [{containerPort: 5432}]
+          readinessProbe: {exec: {command: [pg_isready, -U, tl_migrator, -d, tl]}, periodSeconds: 3}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+      volumes: [{name: data, emptyDir: {}}]  # smoke data is disposable
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres}
+spec:
+  selector: {app.kubernetes.io/name: postgres}
+  ports: [{port: 5432}]

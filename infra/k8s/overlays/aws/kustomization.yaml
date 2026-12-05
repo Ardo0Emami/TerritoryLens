@@ -1,0 +1,43 @@
+# EKS. Same images as kind, referenced by digest; only values differ. Every REPLACE_* below is a
+# non-secret value filled at release (CI writes the digests, Terraform outputs supply the rest).
+# Secrets come from the `tl-secrets` Secret (External Secrets -> Secrets Manager), not from here.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - {name: tl-api, newName: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/tl-api, digest: "sha256:REPLACE_API_DIGEST"}
+  - {name: tl-worker, newName: REPLACE_ACCOUNT.dkr.ecr.REPLACE_REGION.amazonaws.com/tl-worker, digest: "sha256:REPLACE_WORKER_DIGEST"}
+configMapGenerator:
+  - name: tl-config
+    behavior: merge
+    literals:
+      - APP_ENV=production
+      - AUTH_MODE=oidc
+      - OIDC_ISSUERS=REPLACE_OIDC_ISSUER
+      - OIDC_AUDIENCE=REPLACE_OIDC_AUDIENCE
+      - SCORER_MODE=lambda
+      - SCORER_LAMBDA_ALIAS_ARN=REPLACE_LAMBDA_LIVE_ALIAS_ARN
+      - AWS_REGION=REPLACE_REGION
+      - QUEUE_URL=REPLACE_SQS_IMPORT_QUEUE_URL
+      - DLQ_URL=REPLACE_SQS_DLQ_URL
+      - ARTIFACT_BUCKET=REPLACE_ARTIFACT_BUCKET
+      - CRM_BASE_URL=REPLACE_CRM_URL
+      - WAREHOUSE_MODE=snowflake
+      - SNOWFLAKE_ACCOUNT=REPLACE_SNOWFLAKE_ACCOUNT
+      - SNOWFLAKE_USER=REPLACE_SNOWFLAKE_USER
+      - SNOWFLAKE_DATABASE=REPLACE_SNOWFLAKE_DATABASE
+      - SNOWFLAKE_WAREHOUSE=REPLACE_SNOWFLAKE_WAREHOUSE
+      - SNOWFLAKE_STAGE=REPLACE_SNOWFLAKE_STAGE
+      - SNOWFLAKE_STORAGE_INTEGRATION=REPLACE_SNOWFLAKE_INTEGRATION
+      # RDS endpoint lives in the DATABASE_URL / WORKER_DATABASE_URL / MIGRATION_DATABASE_URL secret keys.
+patches:
+  - target: {kind: ServiceAccount, name: tl-api}
+    patch: |-
+      - {op: add, path: /metadata/annotations, value: {eks.amazonaws.com/role-arn: "arn:aws:iam::REPLACE_ACCOUNT:role/tl-api"}}
+  - target: {kind: ServiceAccount, name: tl-worker}
+    patch: |-
+      - {op: add, path: /metadata/annotations, value: {eks.amazonaws.com/role-arn: "arn:aws:iam::REPLACE_ACCOUNT:role/tl-worker"}}
+  - target: {kind: ServiceAccount, name: tl-batch}
+    patch: |-
+      - {op: add, path: /metadata/annotations, value: {eks.amazonaws.com/role-arn: "arn:aws:iam::REPLACE_ACCOUNT:role/tl-batch"}}

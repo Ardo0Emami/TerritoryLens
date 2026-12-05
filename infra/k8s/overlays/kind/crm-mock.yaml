@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: crm-mock}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: crm-mock}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: crm-mock}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: crm-mock
+          image: tl-crm-mock
+          command: [uvicorn, tl_crm_mock.app:create_app, --factory, --host, 0.0.0.0, --port, "8081"]
+          env:
+            - {name: APP_ENV, value: demo}
+            - {name: CRM_MOCK_CONTROLS, value: "true"}
+            - {name: CRM_MOCK_CONTROL_TOKEN, valueFrom: {secretKeyRef: {name: tl-secrets, key: CRM_MOCK_CONTROL_TOKEN}}}
+            - {name: CRM_MOCK_CLIENT_SECRET, valueFrom: {secretKeyRef: {name: tl-secrets, key: CRM_CLIENT_SECRET}}}
+          ports: [{containerPort: 8081}]
+          readinessProbe: {httpGet: {path: /healthz, port: 8081}, periodSeconds: 3}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: crm-mock}
+spec:
+  selector: {app.kubernetes.io/name: crm-mock}
+  ports: [{port: 8081}]
