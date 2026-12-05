@@ -25,6 +25,7 @@ DEMO_PRINCIPALS: dict[str, tuple[str, str, list[str]]] = {
     "rep-north": ("t-north", "rep", ["north-1"]),
     "op-north": ("t-north", "operator", ["north-1", "north-2"]),
     "rep-south": ("t-south", "rep", ["south-1"]),
+    "op-south": ("t-south", "operator", ["south-1", "south-2"]),
     "rep-unassigned": ("t-north", "rep", []),
     "no-membership": ("t-north", "", []),
 }

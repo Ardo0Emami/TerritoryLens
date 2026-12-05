@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 function Step { & $args[0] @($args | Select-Object -Skip 1); if ($LASTEXITCODE) { exit $LASTEXITCODE } }
 $c = @('compose', '-f', 'infra/compose/compose.yaml')
-Step docker @c up -d --build web dispatcher
+Step docker @c up -d --build web dispatcher simulator
 do { Start-Sleep 2; try { $ok = (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8080/readyz).StatusCode -eq 200 } catch { $ok = $false } } until ($ok)
 Invoke-WebRequest -UseBasicParsing -Method Post http://127.0.0.1:8080/_demo/reset | Out-Null
 $n = if ($Mode -eq 'perf') { 10000 } else { 60 }

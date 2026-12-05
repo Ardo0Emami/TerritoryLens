@@ -3,6 +3,8 @@
 Set-Location (Join-Path $PSScriptRoot '..')
 $e2e = $false
 $perf = $false
+$k8s = @{ 'smoke-k8s' = 'up'; 'smoke-k8s-down' = 'down'; 'release-k8s' = 'release' }
+if ($k8s.ContainsKey($args[0])) { & (Join-Path $PSScriptRoot 'k8s_smoke.ps1') $k8s[$args[0]]; exit $LASTEXITCODE }
 if ($args[0] -eq 'smoke-import') { & (Join-Path $PSScriptRoot 'smoke_import.ps1'); exit $LASTEXITCODE }
 if ($args[0] -in 'demo', 'demo-stop', 'demo-reset', 'demo-replay') { & (Join-Path $PSScriptRoot 'demo.ps1') $args[0]; exit $LASTEXITCODE }
 $targets = @(foreach ($a in $args) {

@@ -22,14 +22,16 @@ Copy-Item .env.example .env      # Linux/macOS: cp .env.example .env
 tl demo
 ```
 
-Builds the images (first run: several minutes), starts `postgres`, `migrate`, `api`, `web`, `crm_mock` and `dispatcher` (the outbox dispatcher that delivers CRM notes), waits for `/readyz`, seeds the golden dataset and prints:
+Builds the images (first run: several minutes), starts `postgres`, `migrate`, `api`, `web`, `crm_mock`, `dispatcher` (the outbox dispatcher that delivers CRM notes) and `simulator` (the policy simulation runner), waits for `/readyz`, seeds the golden dataset and prints:
 
 ```
 TerritoryLens demo: http://127.0.0.1:8080
-Principals ...: rep-north, op-north, rep-south, rep-unassigned, no-membership
+Principals ...: rep-north, op-north, rep-south, op-south, rep-unassigned, no-membership
 ```
 
-Open http://127.0.0.1:8080 and pick a demo identity. `rep-north` sees territory `north-1`; `op-north` sees `north-1` and `north-2`; `rep-south` sees `south-1`; `rep-unassigned` and `no-membership` see nothing. The API is reachable only through that port (nginx).
+First visit shows a demo identity picker; choose rep-north (field rep) or op-north (operator).
+
+Open http://127.0.0.1:8080 and pick a demo identity. `rep-north` sees territory `north-1`; `op-north` sees `north-1` and `north-2`; `rep-south` sees `south-1`; `op-south` is the `t-south` operator (cannot see `t-north` policies); `rep-unassigned` and `no-membership` see nothing. The API is reachable only through that port (nginx).
 
 The seed is Monday 2026-01-05 data. With the real clock every provider reads `FEED_STALE` (the feed was last synced in January 2026), so move the demo clock to a golden cut first:
 
@@ -122,7 +124,11 @@ Thu 10:00     2026-01-08T10:00:00Z  provider 1042 (policy v4): eligible []
 Thu 11:00     2026-01-08T11:00:00Z  provider 1042 (policy v4): eligible []
 ```
 
-The v5 policy (72 h cooldown, blocked at Thu 11:00) needs policy publication, which arrives in D1.
+It then plays the operator side at Thu 11:00: `op-north` drafts a 72 h cooldown, the `simulator` runs it, and the script prints the comparison over the same 11 providers (eligible 8 -> 7, blocked 2 -> 3, top-20 overlap 7 of 8, Jaccard 0.8750, provider 1042 `eligible -> blocked` until 2026-01-09T10:00Z), publishes v5 (expected prior v4), previews 1042 again (`blocked` until Fri 10:00 under v5) and moves to Fri 10:00 (`eligible` under v5). The Monday snapshot keeps policy v4 throughout.
+
+### Policy simulation and publish (D1)
+
+Sign in as `op-north`, open Policies, create a draft cooldown, Compare with v4 (the job goes `queued`, `running`, `complete`; the `simulator` service runs it; `docker compose -f infra/compose/compose.yaml logs -f simulator`), read the counts, deltas and the "N of M" top-20 overlap, then Review and publish. Another operator publishing first shows a conflict alert with Reload policy. Reps see a forbidden state. API: `GET /v1/policies`, `POST /v1/policies/{id}/drafts`, `PUT /v1/policies/{id}/drafts/{draft_id}`, `POST /v1/policies/{id}/simulation`, `GET /v1/simulations/{result_id}`, `POST /v1/policies/{id}/publish` (`{id}` is `br-north`). Bounds: `SIM_MAX_POPULATION` (20000), `SIM_TOP_K` (20), 3 active jobs per brand. Run one job by hand with `python -m tl_worker simulator --once`.
 
 ## 4. Reset and stop
 
@@ -167,10 +173,26 @@ docker compose -f infra/compose/compose.yaml run --rm -e OBJECT_STORE_ROOT=/work
 - Everything shows `FEED_STALE`: the clock is real time; set the clock with `"sync": true` (section 2) or run `tl demo-replay`.
 - Playwright cannot reach `web`: another `docker compose down` removed it; rerun `tl verify-e2e` (it starts `web` itself).
 
+## 7. Kubernetes (kind), IaC and release (D3)
+
+```
+tl smoke-k8s        # kind cluster tl-kind, images, kind overlay, Jobs, rank 3; evidence/smoke-k8s/
+tl release-k8s      # api v1 -> v2 -> kubectl rollout undo -> v1 serving; evidence/release/<id>/api.json
+tl smoke-k8s-down   # delete the cluster
+tl iac-validate     # terraform fmt -check + init -backend=false + validate (hashicorp/terraform:1.9.8)
+tl build-lambda     # dist/scoring_lambda.zip: handler + tl_decision only
+```
+
+`smoke-k8s` runs on the host (it drives Docker) inside the `tl-k8s` tools container (kubectl, kind, docker CLI; no host installs). It builds `tl-api`, `tl-worker` and `tl-crm-mock` from `infra/docker/service.Dockerfile` (first build: several minutes), creates or reuses the kind cluster `tl-kind`, loads the images, creates the Secret `tl-secrets` with random values if it is missing (nothing secret is in git), applies `infra/k8s/overlays/kind` (postgres, localstack, crm-mock, api, worker, dispatcher at 1 replica each), runs the Jobs `migrate` and `provision`, checks `/readyz`, seeds the golden data, runs the `snapshot` Job (`python -m tl_pipelines run ... --publish`, t-north) and the `audit` Job (the same run without `--publish`, t-south: both engines and the parity report), then asks the API for the `north-1` recommendations and requires provider 1042 at rank 3. Re-running it is safe: the cluster and Secret are reused and the Jobs are recreated. It uses its own cluster, not the Compose stack.
+
+The Jobs are created suspended (`spec.suspend: true`) and started by patching; the coordinator that would create them from `import_jobs` rows is deferred (doc 11 section 4). `infra/k8s/overlays/aws` is validated with `kubectl kustomize` only: it carries IRSA annotations, image digests and `REPLACE_*` placeholders.
+
+**Cloud: UNRUN.** `make smoke-cloud` is an explicit opt-in. Without `TL_CLOUD_OK=1` it prints `UNRUN`, the numbered steps (terraform apply on `infra/terraform/envs/disposable` with `tl:disposable=true`, owner and expiry tags; image push by digest; the aws overlay; Lambda release with smoke by version, then alias `live`; Snowflake unload; cold/warm Lambda cohorts; teardown) and exits 3. With the opt-in it only builds the zip; the rest is still `UNRUN`. `make destroy-cloud ENV=<name>` refuses unless `TL_DESTROY_APPROVED=<name>` and every resource tagged `tl:env=<name>` also carries `tl:disposable=true`. Terraform is validated only (`tl iac-validate`); nothing is applied, no account or credentials are used. Lambda release and rollback (`scripts/release_lambda.py release|rollback <function>`) are tested against an in-memory Lambda; the real call is `UNRUN`.
+
 ## Switching to production
 
 Environment only: no code change, no rebuild, same image. Copy `.env.production.example` to the deployment's environment (or `.env`), replace the placeholders, and supply secrets through the secret store. It selects `AUTH_MODE=oidc`, `SCORER_MODE=lambda`, `QUEUE_MODE=sqs`, `OBJECT_STORE_MODE=s3`, `WAREHOUSE_MODE=snowflake` and the real `CRM_BASE_URL`; leave `AWS_ENDPOINT_URL` unset. With `APP_ENV=production` startup refuses `AUTH_MODE=demo`, `DEMO_AUTH`, `DEMO_CONTROLS` and `SCORER_FAULT`. Cloud adapters are tested against moto and stubs; live AWS/Snowflake calls are `UNRUN` until credentials exist.
 
 ## Not yet available
 
-Policy screens (D1), observability services (D gate) and the kind smoke test.
+Observability services (D gate) and any live cloud run (section 7).

@@ -40,7 +40,7 @@ flowchart TD
 
 Sign-in: production redirects to the OIDC provider (authorization code with PKCE; the token is held in memory only). Demo mode shows a picker of fictitious principals under a persistent "Local demo identity" banner (driven by `auth_mode` from `/v1/me`). Before any identity exists the UI detects demo mode by probing `GET /_demo/seed` (405 when the demo routes are mounted, 404 otherwise); the chosen key is kept in `localStorage` as `tl.principal` and sent as `X-Demo-Principal`.
 
-Build status (C3): decisions and the delivery status screen are live (Prioritize and Defer call `POST /v1/decisions`; they stay `aria-disabled` with the reason while no live eligible preview exists). The policy screens do not exist in the API yet (D1): their routes render a "Not active in this build" state.
+Build status (C3): decisions and the delivery status screen are live (Prioritize and Defer call `POST /v1/decisions`; they stay `aria-disabled` with the reason while no live eligible preview exists). Policy screens (D1) are live for operators: `/policies` (live version, drafts, create), `/policies/:policyId/simulate?draft=&result=` (edit the draft cooldown, submit a simulation, job state badge, the denominator, status and reason counts with deltas, top-20 overlap as "N of M", changed providers) and `/policies/:policyId/publish?draft=&v=` (review, reason, publish; `policy_version_conflict` and `draft_version_conflict` render as a focused `role=alert` with "Reload policy"). A rep sees the forbidden state. `:policyId` is the policy id returned by `GET /v1/policies` (the brand id).
 
 ## 2. Data fetching
 

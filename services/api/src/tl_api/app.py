@@ -9,7 +9,7 @@ from tl_platform.config import Settings
 from tl_platform.db import make_engine
 from tl_platform.factory import make_clock, make_identity, make_scorer
 
-from tl_api import decisions, demo, errors, routes, schemas
+from tl_api import decisions, demo, errors, policies, routes, schemas
 from tl_api.tokens import TokenKeys
 
 
@@ -38,6 +38,7 @@ def create_app(
     errors.install(app)
     app.include_router(routes.router)
     app.include_router(decisions.router)
+    app.include_router(policies.router)
     if st.controls:  # the only place demo routes exist: absent (404) otherwise
         app.include_router(demo.router)
 

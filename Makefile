@@ -1,5 +1,5 @@
 # Runs inside the toolbox (scripts/tl.ps1 | scripts/tl.sh).
-.PHONY: openapi migrate lint typecheck verify-unit verify-int verify-pipeline verify-e2e ac05-perf verify demo demo-stop demo-reset demo-replay web-gen web-check smoke-import
+.PHONY: smoke-k8s smoke-k8s-down release-k8s iac-validate build-lambda smoke-cloud destroy-cloud openapi migrate lint typecheck verify-unit verify-int verify-pipeline verify-e2e ac05-perf verify demo demo-stop demo-reset demo-replay web-gen web-check smoke-import
 
 migrate:
 	uv run alembic -c packages/platform/alembic.ini upgrade head
@@ -49,3 +49,25 @@ smoke-import:
 # Host-side (drive compose); same scripts as scripts/tl.*
 demo demo-stop demo-reset demo-replay:
 	sh scripts/demo.sh $@
+
+# kind cluster tl-kind (host-side, drives docker): create/reuse, images, kind overlay, Jobs, rank 3
+smoke-k8s:
+	sh scripts/k8s_smoke_host.sh up
+smoke-k8s-down:
+	sh scripts/k8s_smoke_host.sh down
+# api v1 -> v2 -> kubectl rollout undo (run after smoke-k8s); evidence in evidence/release/
+release-k8s:
+	sh scripts/k8s_smoke_host.sh release
+
+build-lambda:
+	uv run python scripts/build_lambda.py
+
+# terraform fmt -check + validate (init -backend=false) in the pinned hashicorp/terraform image
+iac-validate:
+	sh scripts/iac_validate.sh
+
+# Cloud: explicit opt-in only. smoke-cloud prints UNRUN steps unless TL_CLOUD_OK=1.
+smoke-cloud:
+	uv run python scripts/smoke_cloud.py
+destroy-cloud:
+	uv run python scripts/destroy_cloud.py $(ENV)

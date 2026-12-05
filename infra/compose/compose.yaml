@@ -190,6 +190,21 @@ services:
       crm_mock:
         condition: service_healthy
 
+  # Policy simulation runner (doc 09): claims queued simulations, writes immutable results.
+  simulator:
+    image: tl-toolbox
+    working_dir: /work
+    command: ["uv", "run", "python", "-m", "tl_worker", "simulator"]
+    volumes:
+      - ../..:/work
+      - uvcache:/root/.cache/uv
+    environment:
+      <<: *py_env
+      APP_ENV: demo
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   web:
     image: tl-web
     build:

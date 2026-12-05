@@ -1,5 +1,5 @@
 """Entry points: `python -m tl_worker provision | enqueue-import --tenant T | import-worker |
-dispatcher [--once] | reconcile [--resend | --abandon] | redrive`."""
+dispatcher [--once] | simulator [--once] | reconcile [--resend | --abandon] | redrive`."""
 
 import argparse
 import json
@@ -20,7 +20,7 @@ from tl_platform.factory import (
 )
 from tl_platform.ports import WarehousePort
 
-from tl_worker import outbox
+from tl_worker import outbox, simulator
 from tl_worker.delivery import deliver_all
 from tl_worker.importer import MAX_RECEIVES, VISIBILITY_S, ImportDeps, enqueue_import, run_once
 
@@ -101,6 +101,7 @@ def main(
     sub.add_parser("enqueue-import").add_argument("--tenant", required=True)
     sub.add_parser("import-worker").add_argument("--once", action="store_true")
     sub.add_parser("dispatcher").add_argument("--once", action="store_true")
+    sub.add_parser("simulator").add_argument("--once", action="store_true")
     rc = sub.add_parser("reconcile")
     rc.add_argument("--resend", action="store_true", help="unknown and not found: send again")
     rc.add_argument("--abandon", action="store_true", help="unknown and not found: mark failed")
@@ -113,6 +114,14 @@ def main(
     if a.cmd == "redrive":
         print(redrive(s))
         return 0
+    if a.cmd == "simulator":
+        assert s.worker_database_url, "WORKER_DATABASE_URL required"
+        sim = simulator.Simulator(make_engine(s.worker_database_url), SystemClock().now)
+        while True:
+            if not simulator.run_once(sim):
+                if a.once:
+                    return 0
+                time.sleep(1)
     if a.cmd in ("dispatcher", "reconcile"):
         disp = dispatcher or build_dispatcher(s)
         if a.cmd == "reconcile":

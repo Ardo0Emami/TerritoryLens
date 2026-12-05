@@ -221,14 +221,16 @@ Rollback or failed validation returns the error and leaves no decision or outbox
 
 ### 7.7 `GET /v1/policies`
 
-`200`: `{ "published": {"policy_version": "v4", "cooldown_hours": 48, "published_at": "..."}, "drafts": [ {"draft_id", "draft_version": 3, "cooldown_hours": 72, "updated_at"} ] }`. Operator only.
+`200`: `{ "policy_id": "br-north", "published": {"policy_version": "v4", "cooldown_hours": 48, "freshness_max_age_minutes": 1440, "checksum", "published_at"}, "drafts": [ {"draft_id", "draft_version": 3, "base_policy_version": "v4", "cooldown_hours": 72, "checksum"} ] }`. Operator only (rep: `403`). `{id}` in every policy path is the `policy_id` (the brand id); another brand or tenant is `404`.
+
+Drafts: `POST /v1/policies/{id}/drafts` `{ "cooldown_hours": 72 }` -> `201` draft (version 1, based on the live version); `PUT /v1/policies/{id}/drafts/{draft_id}` `{ "cooldown_hours", "draft_version" }` -> `200` with `draft_version + 1` and a new checksum, `409 draft_version_conflict` if the stored version differs, `422` outside 0..720.
 
 ### 7.8 `POST /v1/policies/{id}/simulation` and `GET /v1/simulations/{result_id}`
 
-Request: `{ "draft_id": "...", "draft_version": 3, "population": {"territory_ids": ["..."], "specialty": ["cardiology"]}, "eval_time": "2026-01-08T11:00:00Z", "model_version": "baseline-1" }`.
+Request: `{ "draft_id": "...", "draft_version": 3 }` (both required). The population is the operator's assigned territories' current snapshot rows; `eval_time` is the server clock (`X-Eval-Time` in demo/test); the model is `baseline-1`. `429 too_many_requests` with more than 3 active jobs for the brand; `422 population_too_large` over `SIM_MAX_POPULATION`.
 `202`: `{ "result_id": "<opaque scoped id>", "state": "queued", "pinned": {"draft_version", "manifest_id", "model_version", "eval_time", "population_digest"}, "poll_after_ms": 1000 }` with `Location: /v1/simulations/{result_id}`. Errors: `403`, `404` (policy/draft/territory out of scope), `409 draft_version_conflict` (draft version moved), `422`.
 
-`GET` `200`: `{ "state": "queued|running|failed|complete", "pinned": {...}, "result": null | { "denominator": 480, "counts_by_reason": {"RESTRICTION_ACTIVE": 3, "FEED_STALE": 0, "COOLDOWN_ACTIVE": 41}, "count_deltas": {"COOLDOWN_ACTIVE": 17}, "status_counts": {"eligible": 410, "blocked": 61, "needs_review": 9, "score_unavailable": 0}, "top20": {"baseline": [..provider ids..], "candidate": [..]}, "jaccard_bp": 8500 }, "error": null | {"code","message"} }`. Jaccard = |A∩B| / |A∪B| over the two top-20 provider-id sets, returned as basis points; **if both sets are empty it is 10000** (identical). `result_id` embeds tenant and principal's scope in a signed token; another operator in the same tenant sees it only when assigned to the same brand.
+`GET` `200`: `{ "result_id", "state": "queued|running|failed|complete", "pinned": {...}, "baseline_policy_version", "draft_id", "draft_version", "candidate_checksum", "result": null | SimulationResult (doc 09: `denominator`, `baseline`/`candidate` with `counts` and `reasons`, `delta`, `top20`, `overlap` with `jaccard_bp`, `changed_providers`), "result_digest", "error": null | {"code","message"}, "poll_after_ms" }`. Jaccard = |A∩B| / |A∪B| over the two top-20 provider-id sets, returned as basis points; **if both sets are empty it is 10000** (identical). `result_id` embeds tenant and principal's scope in a signed token; another operator in the same tenant sees it only when assigned to the same brand.
 
 ### 7.9 `POST /v1/policies/{id}/publish`
 

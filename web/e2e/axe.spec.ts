@@ -24,16 +24,13 @@ test('list, detail and open preview have no serious or critical axe violations',
   await audit(page, info, 'preview')
 })
 
-test('unknown decision, inactive policy screen and the not-found state have no serious or critical axe violations', async ({ page, request }, info) => {
+test('unknown decision and the not-found state have no serious or critical axe violations', async ({ page, request }, info) => {
   await setClock(request, DT_10_15)
   await signInAs(page, 'op-north')
   await page.goto('/decisions/00000000-0000-0000-0000-000000000000')
   await expect(page.getByRole('heading', { name: 'Delivery status' })).toBeVisible()
   await expect(page.getByText('This item is not available to you')).toBeVisible()
   await audit(page, info, 'delivery-not-found')
-  await page.goto('/policies')
-  await expect(page.getByText('Not active in this build')).toBeVisible()
-  await audit(page, info, 'policies-inactive')
   await page.goto('/nowhere')
   await expect(page.getByRole('heading', { name: 'Not available' })).toBeVisible()
   await audit(page, info, 'not-available')

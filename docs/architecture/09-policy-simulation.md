@@ -49,17 +49,17 @@ Versions are stored and exchanged as text `v{n}` (`v4`, `v5`); the integer `n` i
 }
 ```
 
-The candidate rules are copied into the row (not read from `policy_drafts` at run time), so a draft edited after submit cannot change an existing or running result. The population is the manifest-bounded provider set visible in the operator's brand scope; `population.digest` is the sha256 of the sorted provider IDs. Baseline and candidate use the same manifest, population, `as_of`, `known_cut`, `eval_time`, `feature_version`, `model_version` and `decision_version`; only the policy rules differ. The feed checkpoint used is the latest validated sync `<= known_cut`, resolved once at submit and pinned by ID.
+The candidate rules are copied into the row (not read from `policy_drafts` at run time), so a draft edited after submit cannot change an existing or running result. The population is the manifest-bounded provider set visible in the operator's brand scope; `population.digest` is the sha256 of the sorted provider IDs. Baseline and candidate use the same manifest, population, `as_of`, `known_cut`, `eval_time`, `feature_version`, `model_version` and `decision_version`; only the policy rules differ. The feed checkpoint used is the latest validated sync `<= known_cut`, resolved once at submit and pinned (checkpoint ID, completeness and sync time live in `simulations.pins`, with the baseline rules, each territory's snapshot and `as_of`, and `top_k`). The population is read from the pinned snapshots' `snapshot_rows` (immutable); the runner re-checks the count and digest. Shortcut: provider restrictions are read from `provider_state` at run time, so a restriction applied between submit and run can differ; event revisions are immutable and cut-filtered.
 
 ### Bounds
 
 | Bound | Value | On violation |
 | --- | --- | --- |
-| Population size | <= 5,000 providers | submit rejected, 422 |
+| Population size | <= `SIM_MAX_POPULATION` (20,000, Q5) providers | submit rejected, 422 `population_too_large` |
 | Active jobs per brand (`queued` + `running`) | <= 3 | submit rejected, 429 |
 | Run wall time | <= 60 s per attempt | attempt fails, state `failed`, error class `timeout` |
 | Attempts | <= 2 | then `failed` |
-| Top-N | fixed 20 | not configurable |
+| Top-N | `SIM_TOP_K` (20, Q5), pinned in the job | not configurable per tenant |
 
 ### States
 
@@ -89,7 +89,7 @@ State changes are conditional updates on `(simulation_id, state, lease_token)`; 
   "delta": {"counts": {...}, "reasons": {...}},
   "top20": {"baseline": [{"rank": 1, "provider_id": 1008, "score": 90}], "candidate": [...]},
   "overlap": {"intersection": 7, "union": 8, "baseline_size": 8, "candidate_size": 7, "jaccard_bp": 8750},
-  "changed_providers": [{"provider_id": 1042, "from": "eligible", "to": "blocked", "reason": "COOLDOWN_ACTIVE", "reevaluate_at": "2026-01-09T10:00:00Z"}]
+  "changed_providers": [{"provider_id": 1042, "from_status": "eligible", "to_status": "blocked", "reason": "COOLDOWN_ACTIVE", "reevaluate_at": "2026-01-09T10:00:00Z"}]
 }
 ```
 
@@ -136,7 +136,7 @@ Pins: tenant `t-north`, brand `br-north`, baseline v4 (`cooldown_hours 48`), can
 | Status / reason | v4 | v5 | Delta |
 | --- | --- | --- | --- |
 | eligible | 8 | 7 | -1 |
-| blocked | 2 | 2 | 0 |
+| blocked | 2 | 3 | +1 |
 | needs_review | 1 | 1 | 0 |
 | score_unavailable | 0 | 0 | 0 |
 | `RESTRICTION_ACTIVE` | 2 (1051, 2002) | 2 | 0 |

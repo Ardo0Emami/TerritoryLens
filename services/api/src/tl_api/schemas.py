@@ -225,3 +225,144 @@ class Decision(BaseModel):
 
 class OutboxRetry(BaseModel):
     state: Literal["pending"]
+
+
+# ---- policies, simulation, publish (doc 09, doc 04 section 7.7-7.9) ----
+
+
+class PublishedPolicy(BaseModel):
+    policy_version: str
+    cooldown_hours: int
+    freshness_max_age_minutes: int
+    checksum: str
+    published_at: datetime | None
+
+
+class PolicyDraft(BaseModel):
+    draft_id: str
+    draft_version: int
+    base_policy_version: str
+    cooldown_hours: int
+    checksum: str
+
+
+class PolicyList(BaseModel):
+    policy_id: str
+    published: PublishedPolicy
+    drafts: list[PolicyDraft]
+
+
+class DraftCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    cooldown_hours: int
+
+
+class DraftUpdate(DraftCreate):
+    draft_version: int = Field(ge=1)  # the version being edited; a moved draft is 409
+
+
+class SimulationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    draft_id: str = Field(pattern=r"^[0-9a-fA-F-]{36}$")
+    draft_version: int = Field(ge=1)
+
+
+class SimulationPinned(BaseModel):
+    draft_version: int
+    manifest_id: str | None
+    model_version: str
+    eval_time: datetime
+    population_digest: str
+
+
+class SimulationAccepted(BaseModel):
+    result_id: str
+    state: Literal["queued"]
+    pinned: SimulationPinned
+    poll_after_ms: int
+
+
+class SimSide(BaseModel):
+    policy_version: str  # "v4", or "draft" for the candidate
+    draft_version: int | None = None
+    checksum: str
+    cooldown_hours: int
+    counts: dict[str, int]
+    reasons: dict[str, int]
+
+
+class SimDelta(BaseModel):
+    counts: dict[str, int]
+    reasons: dict[str, int]
+
+
+class TopRow(BaseModel):
+    rank: int
+    provider_id: int
+    score: int
+
+
+class SimTop(BaseModel):
+    baseline: list[TopRow]
+    candidate: list[TopRow]
+
+
+class SimOverlap(BaseModel):
+    intersection: int
+    union: int
+    baseline_size: int
+    candidate_size: int
+    jaccard_bp: int
+
+
+class SimChanged(BaseModel):
+    provider_id: int
+    from_status: str
+    to_status: str
+    reason: str | None
+    reevaluate_at: datetime | None
+
+
+class SimulationResult(BaseModel):
+    denominator: int
+    baseline: SimSide
+    candidate: SimSide
+    delta: SimDelta
+    top20: SimTop
+    overlap: SimOverlap
+    changed_providers: list[SimChanged]
+
+
+class SimulationError(BaseModel):
+    code: str
+    message: str
+
+
+class SimulationView(BaseModel):
+    result_id: str
+    state: Literal["queued", "running", "failed", "complete"]
+    pinned: SimulationPinned
+    baseline_policy_version: str
+    draft_id: str
+    draft_version: int
+    candidate_checksum: str
+    result: SimulationResult | None
+    result_digest: str | None
+    error: SimulationError | None
+    poll_after_ms: int
+
+
+class PublishRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    draft_id: str = Field(pattern=r"^[0-9a-fA-F-]{36}$")
+    candidate_draft_version: int = Field(ge=1)
+    checksum: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    expected_prior_version: str = Field(pattern=r"^v[0-9]{1,9}$")
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class PublishResult(BaseModel):
+    policy_version: str
+    previous_version: str
+    published_at: datetime
+    audit_id: str

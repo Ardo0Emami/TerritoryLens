@@ -381,3 +381,71 @@ def hooks():
 
     yield testing.HOOKS
     testing.HOOKS.clear()
+
+
+# ---- policy simulation and publish (D1) ----
+
+from tl_worker.simulator import Simulator  # noqa: E402
+from tl_worker.simulator import run_once as run_simulations  # noqa: E402
+
+THU_11 = "2026-01-08T11:00:00Z"
+
+
+class Sim:
+    """Operator-side helpers over a seeded API plus the simulation runner on the worker role."""
+
+    def __init__(self, api: Api, worker: Any) -> None:
+        self.api = api
+        self.runner = Simulator(worker, lambda: datetime.now(UTC))
+
+    def thursday(self) -> None:
+        r = self.api.post(None, "/_demo/clock", json={"now": THU_11, "sync": True})
+        assert r.status_code == 200, r.text
+
+    def draft(
+        self, cooldown: int = 72, key: str = "op-north", brand: str = "br-north"
+    ) -> dict[str, Any]:
+        r = self.api.post(key, f"/v1/policies/{brand}/drafts", json={"cooldown_hours": cooldown})
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    def submit(self, draft: dict[str, Any], key: str = "op-north", brand: str = "br-north") -> Any:
+        body = {"draft_id": draft["draft_id"], "draft_version": draft["draft_version"]}
+        return self.api.post(key, f"/v1/policies/{brand}/simulation", json=body)
+
+    def run(self) -> list[str]:
+        return run_simulations(self.runner)
+
+    def view(self, result_id: str, key: str = "op-north") -> Any:
+        return self.api.get(key, f"/v1/simulations/{result_id}")
+
+    def simulate(self, draft: dict[str, Any]) -> dict[str, Any]:
+        rid = self.submit(draft).json()["result_id"]
+        assert self.run() == ["complete"]
+        return self.view(rid).json()
+
+    def publish(
+        self, draft: dict[str, Any], prior: str = "v4", key: str = "op-north", **over: Any
+    ) -> Any:
+        body = {
+            "draft_id": draft["draft_id"],
+            "candidate_draft_version": draft["draft_version"],
+            "checksum": draft["checksum"],
+            "expected_prior_version": prior,
+            "reason": "Longer cooldown after digital touches",
+            **over,
+        }
+        return self.api.post(key, "/v1/policies/br-north/publish", json=body)
+
+
+@pytest.fixture
+def sim(api, pg):
+    worker = make_engine(pg.url("worker", pg.main))
+    yield Sim(api, worker)
+    worker.dispose()
+
+
+@pytest.fixture
+def sim_on():
+    """Sim helpers over a Flow's API (runner shares the flow's worker engine)."""
+    return lambda flow: Sim(flow.api, flow.worker)

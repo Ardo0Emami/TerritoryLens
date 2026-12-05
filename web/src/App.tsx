@@ -5,11 +5,12 @@ import { ApiError, principal, probeDemo, usePrincipal } from './api/client'
 import { useMe } from './lib/useMe'
 import { Notice, QueryState } from './lib/ui'
 import { DecisionStatus } from './screens/DecisionStatus'
-import { NotAvailable, Policies } from './screens/Inactive'
+import { NotAvailable } from './screens/Inactive'
+import { Policies } from './screens/Policies'
 import { ProviderDetail } from './screens/ProviderDetail'
 import { TerritoryList } from './screens/TerritoryList'
 
-const DEMO_PRINCIPALS = ['rep-north', 'op-north', 'rep-south', 'rep-unassigned', 'no-membership']
+const DEMO_PRINCIPALS = ['rep-north', 'op-north', 'rep-south', 'op-south', 'rep-unassigned', 'no-membership']
 
 function SignIn() {
   const qc = useQueryClient()
@@ -21,7 +22,7 @@ function SignIn() {
       <p>These are fictitious principals for local use.</p>
       <ul className="picker">
         {DEMO_PRINCIPALS.map((p) => (
-          <li key={p}><button onClick={() => { principal.set(p); qc.clear() }}>{p}</button></li>
+          <li key={p}><button onClick={() => { principal.set(p); void qc.resetQueries() }}>{p}</button></li>
         ))}
       </ul>
     </section>
@@ -60,7 +61,7 @@ function Shell() {
           <div className="demo">
             <strong>Local demo identity</strong>
             <label>Signed in as
-              <select value={p ?? ''} onChange={(e) => { principal.set(e.target.value); qc.clear(); nav('/') }}>
+              <select value={p ?? ''} onChange={(e) => { principal.set(e.target.value); void qc.resetQueries(); nav('/') }}>
                 {!p && <option value="">(none)</option>}
                 {DEMO_PRINCIPALS.map((k) => <option key={k}>{k}</option>)}
               </select>

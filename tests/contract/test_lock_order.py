@@ -27,10 +27,21 @@ def test_commit_acquires_locks_in_the_documented_order():
     assert body.count("FOR SHARE") == 2 and body.count("FOR UPDATE") == 1
 
 
-def test_no_module_other_than_the_commit_locks_policy_pointer():
+PUBLISH = SRC.with_name("policies.py")  # draft row, then policy_pointer
+
+
+def test_publish_locks_only_its_draft_then_policy_pointer():
+    src = PUBLISH.read_text(encoding="utf-8")
+    assert "provider_state" not in src and "pg_advisory" not in src and "FOR SHARE" not in src
+    assert src.rindex("body.draft_id, lock=True)") < src.rindex(
+        "_current(conn, tenant, brand, lock=True)"
+    )
+
+
+def test_no_module_other_than_the_commit_and_publish_locks_policy_pointer():
     for p in (ROOT / "services").rglob("src/**/*.py"):
         text = p.read_text(encoding="utf-8")
-        if p == SRC:
+        if p in (SRC, PUBLISH):
             continue
         for at in (i for i in range(len(text)) if text.startswith("policy_pointer", i)):
             assert (
